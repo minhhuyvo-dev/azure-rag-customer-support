@@ -1,0 +1,7 @@
+azure-identity
+azure-storage-blob
+azure-search-documents
+azure-ai-projects>=2.0.0
+python-dotenv
+streamlit
+pytest
