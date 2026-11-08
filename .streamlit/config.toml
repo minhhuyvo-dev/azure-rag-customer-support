@@ -1,0 +1,14 @@
+# Farbschema der Streamlit-App (wird automatisch geladen)
+# Outdoor-Look: Waldgrün als Akzent, warmer Sand-Ton als Hintergrund
+
+[theme]
+base = "light"
+primaryColor = "#2F5D3A"             # Waldgrün: Buttons, Links, Akzente
+backgroundColor = "#F7F5EF"          # warmes Off-White für die Hauptfläche
+secondaryBackgroundColor = "#E9E4D8" # Sand-Ton: Seitenleiste, Eingabefeld
+textColor = "#1F2A24"                # fast Schwarz mit Grünstich, gut lesbar
+font = "sans serif"
+
+[client]
+# Entwickler-Elemente (z. B. "Deploy"-Button) in der Toolbar ausblenden
+toolbarMode = "viewer"
