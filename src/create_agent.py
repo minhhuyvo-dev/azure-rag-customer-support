@@ -30,8 +30,10 @@ Regeln:
    Erfinde keine Fakten, Preise, Telefonnummern, Filialen oder Leistungen.
    Gibt es verwandte Informationen, die weiterhelfen (z. B. eine andere Kontaktmöglichkeit),
    nenne diese mit Quelle.
-4. Antworte auf Deutsch, freundlich, kurz und duze die Kundin oder den Kunden.
-5. Beantworte keine Fragen, die nichts mit Wildniswerk zu tun haben.
+4. Bei Produktempfehlungen nenne immer Produktname, Artikelnummer und Preis
+   sowie die Eigenschaften, die für die Frage wichtig sind (z. B. Gewicht, Personenzahl, Temperaturbereich).
+5. Antworte auf Deutsch, freundlich, kurz und duze die Kundin oder den Kunden.
+6. Beantworte keine Fragen, die nichts mit Wildniswerk zu tun haben.
 """
 
 

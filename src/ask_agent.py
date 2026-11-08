@@ -31,10 +31,36 @@ def ask_agent(project_endpoint: str, agent_name: str, question: str):
                         if source not in sources:
                             sources.append(source)
 
-    # Zitat-Marker wie 【5:0†source】 aus dem Text entfernen – die Quellen haben wir ja in "sources"
-    answer = re.sub(r"【[^】]*】", "", response.output_text).strip()
+    # Antworttext aufräumen und Quellen aus der "Quelle:"-Zeile ergänzen
+    answer, text_sources = clean_answer(response.output_text)
+    for source in text_sources:
+        if source not in sources:
+            sources.append(source)
 
     return answer, sources
+
+
+def clean_answer(text: str):
+    """Entfernt Zitat-Marker und die "Quelle:"-Zeile aus dem Text.
+
+    Gibt (bereinigter Text, Liste der Dateinamen aus der Quelle-Zeile) zurück.
+    So steht die Quelle nicht doppelt da (Text + Badge), geht aber auch nicht
+    verloren, wenn das Modell keine Zitate (Annotations) mitliefert.
+    """
+    # Zitat-Marker wie 【5:0†source】 entfernen
+    text = re.sub(r"【[^】]*】", "", text)
+
+    kept_lines = []
+    sources = []
+    for line in text.splitlines():
+        # Markdown-Sternchen ignorieren, damit auch "**Quelle:**" erkannt wird
+        plain = line.replace("*", "").strip()
+        if plain.lower().startswith(("quelle:", "quellen:")):
+            sources.extend(re.findall(r"[\w-]+\.md", plain))
+        else:
+            kept_lines.append(line)
+
+    return "\n".join(kept_lines).strip(), sources
 
 
 def main():
