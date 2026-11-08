@@ -26,6 +26,25 @@ def test_mehrere_quellen_und_fettschrift():
     assert sources == ["versand.md", "rueckgabe.md"]
 
 
+def test_quelle_am_ende_des_absatzes():
+    text = "Es eignet sich fürs Camping mit dem Auto. Quelle: produkte.md"
+    answer, sources = clean_answer(text)
+    assert answer == "Es eignet sich fürs Camping mit dem Auto."
+    assert sources == ["produkte.md"]
+
+
+def test_quellen_mit_und_verbunden():
+    answer, sources = clean_answer("Antwort. Quellen: versand.md und rueckgabe.md.")
+    assert answer == "Antwort."
+    assert sources == ["versand.md", "rueckgabe.md"]
+
+
+def test_englische_quellenzeile():
+    answer, sources = clean_answer("Yes, we ship to Switzerland.\n\nSource: versand.md")
+    assert answer == "Yes, we ship to Switzerland."
+    assert sources == ["versand.md"]
+
+
 def test_entfernt_zitat_marker():
     answer, sources = clean_answer("Nach Frankreich liefern wir nicht.【5:0†source】")
     assert answer == "Nach Frankreich liefern wir nicht."

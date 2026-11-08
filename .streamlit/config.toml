@@ -9,6 +9,10 @@ secondaryBackgroundColor = "#E9E4D8" # Sand-Ton: Seitenleiste, Eingabefeld
 textColor = "#1F2A24"                # fast Schwarz mit Grünstich, gut lesbar
 font = "sans serif"
 
+[server]
+# Nach dem Speichern einer Python-Datei lädt die App automatisch neu
+runOnSave = true
+
 [client]
 # Entwickler-Elemente (z. B. "Deploy"-Button) in der Toolbar ausblenden
 toolbarMode = "viewer"

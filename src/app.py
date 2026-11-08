@@ -49,6 +49,9 @@ st.caption(
 # st.session_state bleibt dabei erhalten, normale Variablen nicht.
 if "messages" not in st.session_state:
     st.session_state.messages = []  # Liste von {"role", "content", "sources"}
+if "last_response_id" not in st.session_state:
+    # ID der letzten Agent-Antwort – damit versteht der Agent Folgefragen
+    st.session_state.last_response_id = None
 
 # --- Seitenleiste: kompakte Projektinfo für Recruiter ---
 with st.sidebar:
@@ -73,6 +76,7 @@ with st.sidebar:
         st.divider()
         if st.button("🗑️ Chat leeren", width="stretch", type="tertiary"):
             st.session_state.messages = []
+            st.session_state.last_response_id = None  # neues Gespräch ohne alten Verlauf
             st.rerun()
 
 
@@ -115,7 +119,13 @@ if question:
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         with st.spinner("Suche in den Unterlagen …"):
             try:
-                answer, sources = ask_agent(PROJECT_ENDPOINT, AGENT_NAME, question)
+                answer, sources, response_id = ask_agent(
+                    PROJECT_ENDPOINT,
+                    AGENT_NAME,
+                    question,
+                    previous_response_id=st.session_state.last_response_id,
+                )
+                st.session_state.last_response_id = response_id
             except Exception as error:
                 # Fehler freundlich anzeigen, statt die App abstürzen zu lassen
                 st.error(f"Bei der Anfrage ist ein Fehler aufgetreten: {error}")

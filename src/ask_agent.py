@@ -8,17 +8,57 @@ from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 
+# Wird bei jeder Frage mitgeschickt. Auf Englisch formuliert, damit das Modell
+# nicht schon durch die Sprache dieser Anweisung Richtung Deutsch gelenkt wird.
+LANGUAGE_HINT = (
+    "Reply in the same language as the user's message below. "
+    "If it is English, answer entirely in English and translate the German documents. "
+    "Keep the source line format, e.g. 'Source: versand.md'."
+)
 
-def ask_agent(project_endpoint: str, agent_name: str, question: str):
-    """Schickt eine Frage an den Agenten und gibt (Antworttext, Quellenliste) zurück."""
+
+def ask_agent(
+    project_endpoint: str,
+    agent_name: str,
+    question: str,
+    previous_response_id: str | None = None,
+    debug: bool = False,
+):
+    """Schickt eine Frage an den Agenten.
+
+    previous_response_id: ID der letzten Antwort. Wird sie mitgegeben, kennt der Agent
+    den bisherigen Gesprächsverlauf und versteht Folgefragen wie "Und wie schwer ist es?".
+
+    Gibt (Antworttext, Quellenliste, ID dieser Antwort) zurück.
+    """
+    # Nur bei Folgefragen auf die vorherige Antwort verweisen
+    extra_args = {}
+    if previous_response_id:
+        extra_args["previous_response_id"] = previous_response_id
+
     with AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential()) as project:
         # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
         with project.get_openai_client() as openai:
             # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
             response = openai.responses.create(
-                input=question,
+                # Statt nur des Fragetexts schicken wir zwei Nachrichten:
+                # 1. eine kurze Anweisung zur Antwortsprache (Rolle "developer"),
+                #    die direkt neben der Frage steht und dadurch stärker wirkt als in den Agent-Anweisungen
+                # 2. die eigentliche Frage des Kunden (Rolle "user")
+                input=[
+                    {"type": "message", "role": "developer", "content": LANGUAGE_HINT},
+                    {"type": "message", "role": "user", "content": question},
+                ],
+                # "required" zwingt den Agenten, bei jeder Frage das Such-Tool zu nutzen.
+                # Ohne das ("auto") entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
+                tool_choice="required",
                 extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
+                **extra_args,
             )
+
+    if debug:
+        # Zeigt, welche Schritte der Agent gemacht hat (z. B. Suchaufruf, dann Antwort)
+        print("[Debug] Schritte des Agenten:", [item.type for item in response.output])
 
     # Quellen sammeln: Der Agent hängt Zitate als "Annotations" an den Antworttext
     sources = []
@@ -37,7 +77,7 @@ def ask_agent(project_endpoint: str, agent_name: str, question: str):
         if source not in sources:
             sources.append(source)
 
-    return answer, sources
+    return answer, sources, response.id
 
 
 def clean_answer(text: str):
@@ -50,17 +90,22 @@ def clean_answer(text: str):
     # Zitat-Marker wie 【5:0†source】 entfernen
     text = re.sub(r"【[^】]*】", "", text)
 
-    kept_lines = []
-    sources = []
-    for line in text.splitlines():
-        # Markdown-Sternchen ignorieren, damit auch "**Quelle:**" erkannt wird
-        plain = line.replace("*", "").strip()
-        if plain.lower().startswith(("quelle:", "quellen:")):
-            sources.extend(re.findall(r"[\w-]+\.md", plain))
-        else:
-            kept_lines.append(line)
+    # "Quelle: a.md, b.md" finden – egal ob in eigener Zeile oder am Satzende,
+    # auch fett geschrieben ("**Quelle:** a.md"), mit "und"/"and" verbunden
+    # oder auf Englisch ("Source: a.md"), wenn der Kunde Englisch schreibt
+    source_pattern = re.compile(
+        r"\*{0,2}(?:Quellen?|Sources?)\s*:\s*\*{0,2}\s*"  # "Quelle:" / "**Quellen:**" / "Source:"
+        r"([\w-]+\.md(?:\s*(?:,|und|and|&)\s*[\w-]+\.md)*)"  # ein oder mehrere Dateinamen
+        r"\.?",                                   # optionaler Punkt am Ende
+        re.IGNORECASE,
+    )
 
-    return "\n".join(kept_lines).strip(), sources
+    sources = []
+    for match in source_pattern.finditer(text):
+        sources.extend(re.findall(r"[\w-]+\.md", match.group(1)))
+    text = source_pattern.sub("", text)
+
+    return text.strip(), sources
 
 
 def main():
@@ -69,9 +114,15 @@ def main():
     project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"]
     agent_name = os.environ["AGENT_NAME"]
 
+    # Mit "--debug" werden die einzelnen Schritte des Agenten angezeigt
+    args = sys.argv[1:]
+    debug = "--debug" in args
+    if debug:
+        args.remove("--debug")
+
     # 2. Frage aus der Kommandozeile nehmen, sonst im Terminal nachfragen
-    if len(sys.argv) > 1:
-        question = sys.argv[1]
+    if args:
+        question = args[0]
     else:
         question = input("Bitte gib deine Frage ein: ").strip()
         if not question:
@@ -79,7 +130,7 @@ def main():
             return
 
     # 3. Agent fragen
-    answer, sources = ask_agent(project_endpoint, agent_name, question)
+    answer, sources, _ = ask_agent(project_endpoint, agent_name, question, debug=debug)
 
     # 4. Ergebnis ausgeben
     print(f"Frage:   {question}\n")
