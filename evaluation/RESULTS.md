@@ -41,6 +41,9 @@ so every iteration below was judged question by question.
 The search context grew by 62 % (≈ 8,800 → 14,300 characters), which makes every question more expensive.
 Reverted to the default of 5.
 
+Note: the whole index has only 10 chunks (5 documents split at 2,000 characters), so `top_k=8` already shows the
+agent 80 % of the knowledge base. Missing information was therefore not the main problem.
+
 ### Run 3: answer rules
 
 **Observation:** Several answers started with a misleading "Yes". For example, Q12 ("I live in Switzerland,
