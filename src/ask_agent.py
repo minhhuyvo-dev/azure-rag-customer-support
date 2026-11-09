@@ -1,8 +1,10 @@
 """Stellt dem Wildniswerk-Agenten eine Frage und zeigt Antwort und Quellen."""
 
+import json
 import os
 import re
 import sys
+from dataclasses import dataclass
 
 from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
@@ -17,6 +19,16 @@ LANGUAGE_HINT = (
 )
 
 
+@dataclass
+class AgentAnswer:
+    """Ergebnis einer Frage an den Agenten (ein Objekt mit benannten Feldern)."""
+
+    text: str  # bereinigter Antworttext
+    sources: list[str]  # Dateinamen der Quellen, z. B. ["versand.md"]
+    response_id: str  # ID dieser Antwort – für Folgefragen
+    context: str  # Rohtext der Suchergebnisse – für die Evaluation (Groundedness)
+
+
 def ask_agent(
     project_endpoint: str,
     agent_name: str,
@@ -29,7 +41,7 @@ def ask_agent(
     previous_response_id: ID der letzten Antwort. Wird sie mitgegeben, kennt der Agent
     den bisherigen Gesprächsverlauf und versteht Folgefragen wie "Und wie schwer ist es?".
 
-    Gibt (Antworttext, Quellenliste, ID dieser Antwort) zurück.
+    Gibt ein AgentAnswer-Objekt zurück.
     """
     # Nur bei Folgefragen auf die vorherige Antwort verweisen
     extra_args = {}
@@ -77,7 +89,42 @@ def ask_agent(
         if source not in sources:
             sources.append(source)
 
-    return answer, sources, response.id
+    return AgentAnswer(
+        text=answer,
+        sources=sources,
+        response_id=response.id,
+        context=extract_search_context(response),
+    )
+
+
+def extract_search_context(response) -> str:
+    """Holt den Rohtext der Suchergebnisse aus der Antwort.
+
+    Der Agent führt vor der Antwort den Schritt "azure_ai_search_call_output" aus –
+    darin stehen die gefundenen Textabschnitte. Die Evaluation (Groundedness) prüft später,
+    ob die Antwort durch genau diese Abschnitte gedeckt ist.
+    """
+    parts = []
+    for item in response.output:
+        if item.type == "azure_ai_search_call_output":
+            data = item.model_dump()
+            parts.append(format_search_output(data.get("output", data)))
+    return "\n\n".join(parts)
+
+
+def format_search_output(raw) -> str:
+    """Macht aus dem rohen Suchergebnis lesbaren Text: "[datei.md]" + Inhalt je Abschnitt.
+
+    Das Suchergebnis kommt als JSON mit einer Liste "documents" (je "title" und "content").
+    IDs, URLs und Scores lassen wir weg – der Richter bei der Evaluation braucht nur den Text.
+    Hat das Ergebnis ein unerwartetes Format, geben wir es unverändert als Text zurück.
+    """
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        documents = data["documents"]
+        return "\n\n".join(f"[{doc.get('title', '?')}]\n{doc.get('content', '').strip()}" for doc in documents)
+    except (ValueError, TypeError, KeyError):
+        return raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
 
 
 def clean_answer(text: str):
@@ -96,7 +143,7 @@ def clean_answer(text: str):
     source_pattern = re.compile(
         r"\*{0,2}(?:Quellen?|Sources?)\s*:\s*\*{0,2}\s*"  # "Quelle:" / "**Quellen:**" / "Source:"
         r"([\w-]+\.md(?:\s*(?:,|und|and|&)\s*[\w-]+\.md)*)"  # ein oder mehrere Dateinamen
-        r"\.?",                                   # optionaler Punkt am Ende
+        r"\.?\*{0,2}\.?",                         # optionaler Punkt und schließende Sternchen
         re.IGNORECASE,
     )
 
@@ -130,15 +177,17 @@ def main():
             return
 
     # 3. Agent fragen
-    answer, sources, _ = ask_agent(project_endpoint, agent_name, question, debug=debug)
+    result = ask_agent(project_endpoint, agent_name, question, debug=debug)
 
     # 4. Ergebnis ausgeben
     print(f"Frage:   {question}\n")
-    print(f"Antwort: {answer}\n")
-    if sources:
-        print("Quellen: " + ", ".join(sources))
+    print(f"Antwort: {result.text}\n")
+    if result.sources:
+        print("Quellen: " + ", ".join(result.sources))
     else:
         print("Quellen: (keine Zitate zurückgegeben)")
+    if debug:
+        print(f"\n[Debug] Suchergebnisse (Anfang): {result.context[:500]}")
 
 
 if __name__ == "__main__":

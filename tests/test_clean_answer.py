@@ -39,6 +39,13 @@ def test_quellen_mit_und_verbunden():
     assert sources == ["versand.md", "rueckgabe.md"]
 
 
+def test_komplett_fette_quellenzeile():
+    # Fall aus dem Evaluationslauf: "**Quelle: …**" hinterließ verwaiste Sternchen
+    answer, sources = clean_answer("Garantie 5 Jahre.\n\n**Quelle: garantie.md, produkte.md**")
+    assert answer == "Garantie 5 Jahre."
+    assert sources == ["garantie.md", "produkte.md"]
+
+
 def test_englische_quellenzeile():
     answer, sources = clean_answer("Yes, we ship to Switzerland.\n\nSource: versand.md")
     assert answer == "Yes, we ship to Switzerland."

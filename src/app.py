@@ -119,13 +119,14 @@ if question:
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         with st.spinner("Suche in den Unterlagen …"):
             try:
-                answer, sources, response_id = ask_agent(
+                result = ask_agent(
                     PROJECT_ENDPOINT,
                     AGENT_NAME,
                     question,
                     previous_response_id=st.session_state.last_response_id,
                 )
-                st.session_state.last_response_id = response_id
+                st.session_state.last_response_id = result.response_id
+                answer, sources = result.text, result.sources
             except Exception as error:
                 # Fehler freundlich anzeigen, statt die App abstürzen zu lassen
                 st.error(f"Bei der Anfrage ist ein Fehler aufgetreten: {error}")
