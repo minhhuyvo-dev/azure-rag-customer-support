@@ -44,35 +44,39 @@ and measured with **Foundry Evaluations**.
 
 ```mermaid
 flowchart LR
-    subgraph Indexing["Indexing (once, or when documents change)"]
-        direction LR
-        Docs["data/documents<br/>5 Markdown files"] -->|upload_documents.py| Blob[("Azure Blob Storage")]
-        Blob --> Indexer["AI Search indexer + skillset<br/>chunking 2000/500 chars<br/>embeddings: text-embedding-3-small"]
-        Indexer --> Index[("AI Search index<br/>chunk · title · text_vector")]
+    subgraph Indexing["1 · Indexing (once)"]
+        Docs["Markdown<br/>documents"] -->|upload| Blob[("Blob<br/>Storage")]
+        Blob --> Indexer["Indexer + skillset<br/>chunks · embeddings"]
+        Indexer --> Index[("AI Search<br/>index")]
     end
 
-    subgraph Query["Per question"]
-        direction LR
-        User(("Customer")) --> App["Streamlit app<br/>src/app.py"]
-        App --> Client["src/ask_agent.py"]
+    subgraph Query["2 · Per question"]
+        User(("Customer")) --> App["Streamlit<br/>app.py"]
+        App --> Client["ask_agent.py"]
         Client --> Agent["Foundry agent<br/>gpt-5.4-mini"]
     end
 
-    Agent -->|"hybrid search (vector + keyword)<br/>managed identity + RBAC"| Index
-    Agent -.->|answers| Eval["Foundry Evaluations<br/>evaluation/"]
+    Index -->|"top 5 chunks<br/>hybrid search"| Agent
+    Client -.->|"24 test<br/>questions"| Eval["3 · Evaluation<br/>Foundry Evaluations"]
 ```
 
 **Indexing:** The Markdown documents are uploaded to Blob Storage. An AI Search indexer splits them into chunks
-of up to 2,000 characters (500 characters overlap), creates an embedding for each chunk and stores both in the index.
+of up to 2,000 characters (500 characters overlap), creates an embedding for each chunk with `text-embedding-3-small`
+and stores both in the index.
 
 **Per question:** The Streamlit app passes the question to `ask_agent()`, which calls the Foundry agent. The agent
-searches the index, answers only from the retrieved chunks and returns citations. `ask_agent()` turns the source line
-into a source list and keeps the response ID so follow-up questions have the conversation context.
+runs a hybrid search (vector + keyword) on the index, signed in with its managed identity, answers only from the
+retrieved chunks and returns citations. `ask_agent()` turns the source line into a source list and keeps the
+response ID so follow-up questions have the conversation context.
+
+**Evaluation:** `run_questions.py` sends the 24 test questions through the same `ask_agent()` function the app uses,
+and `evaluate.py` scores the answers with Foundry Evaluations.
 
 ### Flow of a single question
 
 ```mermaid
 sequenceDiagram
+    autonumber
     actor User as Customer
     participant App as Streamlit app
     participant Client as ask_agent.py
@@ -81,13 +85,13 @@ sequenceDiagram
 
     User->>App: question
     App->>Client: ask_agent(question, previous_response_id)
-    Client->>Agent: responses.create(language hint + question,<br/>tool_choice="required")
-    Agent->>Agent: reasoning (effort "low")
+    Client->>Agent: language hint + question<br/>(tool_choice="required")
+    Note over Agent: reasoning (effort "low")
     Agent->>Search: hybrid search query
     Search-->>Agent: top 5 chunks
-    Agent->>Agent: reasoning over the chunks
+    Note over Agent: reasoning over the chunks
     Agent-->>Client: answer + citations + response ID
-    Client->>Client: clean_answer(): remove source line,<br/>collect file names
+    Note over Client: clean_answer():<br/>remove source line,<br/>collect file names
     Client-->>App: text, sources, response ID
     App-->>User: answer with source list
 ```
