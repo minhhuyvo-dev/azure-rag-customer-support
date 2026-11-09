@@ -1,0 +1,126 @@
+/* Eigenes Design für die Streamlit-Chat-App (eingebunden in app.py).
+   Container mit key="abc" bekommen von Streamlit die CSS-Klasse "st-key-abc".
+   [class*="..."] bedeutet: Die Klasse enthält diesen Text.
+   Wichtig: keine spitzen Klammern in Kommentaren – Streamlit bereinigt das HTML
+   und würde sie als Tag deuten, dann greift das ganze CSS nicht. */
+
+/* ---------- Streamlit-Elemente ausblenden ---------- */
+/* Menü oben rechts weg, Kopfbereich durchsichtig, weniger Abstand oben */
+[data-testid="stMainMenu"] { display: none; }
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMainBlockContainer"] { padding-top: 3rem; }
+
+/* ---------- 1. Kopfleiste ---------- */
+.ww-header {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.9rem 1.2rem;
+    border-radius: 16px;
+    background: #2F5D3A;
+    color: #FFFFFF;
+}
+.ww-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.6rem;
+    height: 2.6rem;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #F7F5EF;
+    color: #2F5D3A;
+    font-weight: 700;
+    font-size: 1.2rem;
+}
+.ww-title { font-size: 1.15rem; font-weight: 700; line-height: 1.3; }
+.ww-subtitle { font-size: 0.8rem; opacity: 0.85; line-height: 1.4; }
+.ww-status { display: inline-flex; align-items: center; gap: 0.35rem; }
+.ww-status::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: #8FD19E;
+}
+
+/* ---------- Sprechblasen ---------- */
+/* Höchstens 80 % der Breite – gesetzt auf Streamlits Hülle um die Blase,
+   sonst bricht der Text schon bei kurzen Nachrichten um */
+[data-testid="stLayoutWrapper"]:has(> [class*="st-key-bubble-"]) { max-width: 80%; }
+
+[class*="st-key-bubble-"] {
+    padding: 0.75rem 1rem;
+    border-radius: 18px;
+    gap: 0.5rem;
+}
+/* Bot: links, helle Blase, Ecke unten links spitz */
+[class*="st-key-bubble-assistant"] {
+    background: #E9E4D8;
+    border-bottom-left-radius: 4px;
+}
+/* Kunde: rechts, grüne Blase mit weißer Schrift, Ecke unten rechts spitz */
+[class*="st-key-bubble-user"] {
+    background: #2F5D3A;
+    border-bottom-right-radius: 4px;
+}
+[class*="st-key-bubble-user"] p,
+[class*="st-key-bubble-user"] li { color: #FFFFFF; font-weight: 400; }
+
+/* Streamlit gibt Markdown-Blöcken unten einen negativen Abstand – in der Blase
+   würde die letzte Zeile sonst über den Rand ragen */
+[class*="st-key-bubble-"] [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+[class*="st-key-bubble-"] [data-testid="stMarkdownContainer"] > :last-child,
+[class*="st-key-bubble-"] [data-testid="stMarkdownContainer"] li:last-child { margin-bottom: 0; }
+
+/* ---------- 4. Quellen klein unter der Bot-Blase ---------- */
+[class*="st-key-sources-"] { margin-top: -0.6rem; padding-left: 0.9rem; }
+[class*="st-key-sources-"] p { font-size: 0.78rem; color: #6B7268; }
+
+/* ---------- 2. Beispielfragen als Chips ---------- */
+.st-key-chips button {
+    min-height: 0;
+    padding: 0.35rem 0.95rem;
+    border-radius: 999px;
+    border: 1px solid #2F5D3A;
+    background: transparent;
+    color: #2F5D3A;
+}
+.st-key-chips button:hover,
+.st-key-chips button:focus-visible {
+    background: #2F5D3A;
+    border-color: #2F5D3A;
+    color: #FFFFFF;
+}
+.st-key-chips button p { font-size: 0.85rem; color: inherit; }
+
+/* ---------- 3. Tipp-Animation: drei hüpfende Punkte ---------- */
+.ww-typing { display: flex; gap: 0.3rem; padding: 0.35rem 0.1rem; }
+.ww-typing span {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: #6B7268;
+    animation: ww-bounce 1.2s infinite ease-in-out;
+}
+/* Jeder Punkt startet etwas später – so entsteht die Welle */
+.ww-typing span:nth-child(2) { animation-delay: 0.15s; }
+.ww-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ww-bounce {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+    30% { transform: translateY(-0.35rem); opacity: 1; }
+}
+
+/* ---------- 6. Eingabefeld abgerundet ---------- */
+[data-testid="stChatInput"] > div {
+    border-radius: 24px;
+    border: 1px solid #CFC8B8;
+    background: #FFFFFF;
+}
+[data-testid="stChatInput"] > div:focus-within { border-color: #2F5D3A; }
+[data-testid="stChatInputSubmitButton"] {
+    border-radius: 50%;
+    background: #2F5D3A;
+    color: #FFFFFF;
+}
+[data-testid="stChatInputSubmitButton"]:disabled { background: #CFC8B8; }

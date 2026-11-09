@@ -27,6 +27,7 @@ class AgentAnswer:
     sources: list[str]  # Dateinamen der Quellen, z. B. ["versand.md"]
     response_id: str  # ID dieser Antwort – für Folgefragen
     context: str  # Rohtext der Suchergebnisse – für die Evaluation (Groundedness)
+    language: str = "de"  # Sprache der Antwort ("de" oder "en") – für die Beschriftung der Quellen
 
 
 def ask_agent(
@@ -98,7 +99,18 @@ def ask_agent(
         sources=sources,
         response_id=response.id,
         context=extract_search_context(response),
+        # Am Rohtext prüfen – clean_answer() hat die Quellenzeile schon entfernt
+        language=detect_language(response.output_text),
     )
+
+
+def detect_language(text: str) -> str:
+    """Erkennt an der Quellenzeile, ob der Agent auf Englisch geantwortet hat.
+
+    Bei englischen Fragen schreibt der Agent "Source: …" (siehe LANGUAGE_HINT), sonst "Quelle: …".
+    Gibt "en" oder "de" zurück. Ohne Quellenzeile gilt Deutsch (Standardsprache).
+    """
+    return "en" if re.search(r"\bSources?\s*:", text) else "de"
 
 
 def extract_search_context(response) -> str:
