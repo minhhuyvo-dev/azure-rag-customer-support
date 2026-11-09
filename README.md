@@ -1,5 +1,7 @@
 # Wildniswerk – RAG Customer Support Assistant
 
+[![tests](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml)
+
 A customer support assistant for **Wildniswerk**, a fictional outdoor online shop. It answers questions about
 returns, shipping, warranty, payment and products **only from the shop's own documents**, cites its sources
 and says so when something is not in the documents instead of guessing.
@@ -107,7 +109,7 @@ sequenceDiagram
 | SDK | `azure-ai-projects`, `azure-identity`, `azure-storage-blob` | Create and call the agent, sign in, upload |
 | UI | Streamlit | Chat interface |
 | Quality | Foundry Evaluations | Groundedness, relevance, response completeness |
-| Tests | pytest | Answer cleaning and search output formatting (no Azure needed) |
+| Tests | pytest, GitHub Actions | Answer cleaning, search output formatting and language detection on every push (no Azure needed) |
 
 ## Evaluation
 
@@ -139,7 +141,7 @@ Full write-up: [evaluation/RESULTS.md](evaluation/RESULTS.md)
 
 ### Prerequisites
 
-- Python 3.10+ (developed with 3.14) and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
+- Python 3.11+ (developed with 3.14) and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
 - An Azure subscription with:
   - a **Storage account** with a container `documents`
   - an **Azure AI Search** service (the Free tier is enough)
@@ -229,7 +231,7 @@ Results are written to `evaluation/results/`.
 │   ├── evaluate.py          scores the answers with Foundry Evaluations
 │   ├── RESULTS.md           evaluation write-up
 │   └── results/             answers and scores of every run
-├── tests/                   pytest unit tests
+├── tests/                   pytest unit tests (run by .github/workflows/tests.yml)
 ├── .streamlit/config.toml   UI theme
 └── .env.example             configuration template
 ```

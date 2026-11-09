@@ -1,0 +1,23 @@
+# Führt bei jedem Push und Pull Request die Unit-Tests aus.
+# Die Tests rufen Azure nicht auf – es werden keine Zugangsdaten oder Secrets gebraucht.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # niedrigste unterstützte Version (streamlit braucht 3.11) und die Entwicklungsversion
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -v
