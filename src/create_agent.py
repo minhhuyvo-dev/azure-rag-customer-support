@@ -13,6 +13,7 @@ from azure.ai.projects.models import (
     AzureAISearchTool,
     AzureAISearchToolResource,
     PromptAgentDefinition,
+    Reasoning,
 )
 from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
@@ -39,6 +40,8 @@ Schreibt der Kunde auf Englisch, antworte vollständig auf Englisch, auch wenn d
 - Passt kein Produkt zu den Anforderungen, sag das ehrlich, statt ein unpassendes Produkt zu empfehlen.
 - Bei Produktempfehlungen nenne immer Produktname, Artikelnummer und Preis sowie die Eigenschaften,
   die für die Frage wichtig sind (z. B. Gewicht, Personenzahl, Temperaturbereich).
+- Fehlt etwas im Lieferumfang (z. B. Kartusche, Akku), such gezielt nach passendem Zubehör aus dem
+  Sortiment und nenne es immer konkret mit Produktname, Artikelnummer und Preis.
 
 ## 2. Gesprächsführung
 - Beziehe Folgefragen auf das bisherige Gespräch (z. B. "es" oder "dafür" = das zuvor genannte Produkt).
@@ -67,6 +70,7 @@ Schreibt der Kunde auf Englisch, antworte vollständig auf Englisch, auch wenn d
 - Sei freundlich, kurz und konkret. Auf Deutsch duzt du den Kunden.
 - Beginne mit der direkten Antwort auf die Frage. Bei Ja/Nein-Fragen steht im ersten Wort, was für
   den Fall des Kunden gilt: "Nein", wenn es für ihn nicht möglich ist – auch wenn es für andere gilt.
+  Geht es nur unter Bedingungen (z. B. erst mit zusätzlichem Zubehör), beginne mit "Nicht ganz".
 - Wenn du eine Anfrage ablehnst, biete kurz an, bei etwas anderem rund um Wildniswerk zu helfen.
 """
 
@@ -106,6 +110,10 @@ def main():
                 model=model_deployment,
                 instructions=INSTRUCTIONS,
                 tools=[search_tool],
+                # Denk-Stufe vor der Antwort. Standard bei gpt-5.4-mini ist "none" (kein Nachdenken) –
+                # dann verknüpft das Modell Regeln aus mehreren Dokumenten oft nicht (Testfrage 7).
+                # Höhere Stufen = gründlicher, aber langsamer und teurer (Denk-Tokens = Output-Tokens).
+                reasoning=Reasoning(effort="low"),
             ),
             description="Kundenservice-Assistent für Wildniswerk mit Azure AI Search (RAG).",
         )

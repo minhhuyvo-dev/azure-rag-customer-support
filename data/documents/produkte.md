@@ -111,6 +111,7 @@ Die Sturmfest ist eine wasserdichte und atmungsaktive Regenjacke für Wanderunge
 - **Leistung:** 2.800 Watt
 - **Kochzeit:** ca. 4 Minuten für 1 Liter Wasser
 - **Anschluss:** für Schraubkartuschen mit Ventil (EN 417)
+- **Passendes Zubehör:** Wildniswerk Gaskartusche 230 g (WW-KO-230, 6,95 €)
 - **Garantie:** 2 Jahre
 
 **Produktbeschreibung:**

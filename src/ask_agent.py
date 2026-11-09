@@ -71,6 +71,10 @@ def ask_agent(
     if debug:
         # Zeigt, welche Schritte der Agent gemacht hat (z. B. Suchaufruf, dann Antwort)
         print("[Debug] Schritte des Agenten:", [item.type for item in response.output])
+        # Welche Denk-Stufe (reasoning effort) das Modell tatsächlich genutzt hat
+        print("[Debug] Reasoning:", response.reasoning)
+        # Token-Verbrauch – Denk-Tokens werden als Output-Tokens abgerechnet
+        print("[Debug] Tokens:", response.usage)
 
     # Quellen sammeln: Der Agent hängt Zitate als "Annotations" an den Antworttext
     sources = []

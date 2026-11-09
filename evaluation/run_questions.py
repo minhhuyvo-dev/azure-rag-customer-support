@@ -6,6 +6,7 @@ das Verhalten, das Nutzer sehen (Sprachhinweis, Suchzwang, Folgefragen).
 Start im Projektordner:
     python evaluation/run_questions.py            # alle Fragen
     python evaluation/run_questions.py --limit 1  # nur die erste Frage (zum Testen)
+    python evaluation/run_questions.py --ids 7 10 21  # nur bestimmte Fragen
 
 Ergebnis: evaluation/results/answers_<Datum_Uhrzeit>.jsonl
 """
@@ -54,6 +55,8 @@ def ask_question(project_endpoint: str, agent_name: str, question: dict):
 def main():
     parser = argparse.ArgumentParser(description="Testfragen an den Agenten stellen")
     parser.add_argument("--limit", type=int, help="nur die ersten N Fragen stellen")
+    # nargs="+" = eine oder mehrere Zahlen, z. B. --ids 7 10 21
+    parser.add_argument("--ids", type=int, nargs="+", help="nur Fragen mit diesen IDs stellen")
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
@@ -61,12 +64,17 @@ def main():
     agent_name = os.environ["AGENT_NAME"]
 
     questions = load_questions()
+    if args.ids:
+        # Nur ausgewählte Fragen – günstig, um eine Änderung an schwachen Fragen zu testen
+        questions = [question for question in questions if question["id"] in args.ids]
     if args.limit:
         questions = questions[: args.limit]
 
     RESULTS_FOLDER.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-    output_file = RESULTS_FOLDER / f"answers_{timestamp}.jsonl"
+    # Teilläufe im Dateinamen kennzeichnen, z. B. answers_…_ids-7-10-21.jsonl
+    suffix = "_ids-" + "-".join(str(i) for i in args.ids) if args.ids else ""
+    output_file = RESULTS_FOLDER / f"answers_{timestamp}{suffix}.jsonl"
 
     print(f"Stelle {len(questions)} Fragen an '{agent_name}' …\n")
     errors = 0
