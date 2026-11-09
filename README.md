@@ -43,23 +43,22 @@ and measured with **Foundry Evaluations**.
 ## Architecture
 
 ```mermaid
-flowchart TB
-    subgraph Indexing["Indexing (once)"]
-        Docs["Markdown documents"] -->|upload_documents.py| Blob[("Azure Blob Storage")]
+flowchart LR
+    subgraph Indexing["1 · Indexing (once)"]
+        Docs["Markdown<br/>documents"] -->|upload| Blob[("Blob<br/>Storage")]
         Blob --> Indexer["Indexer + skillset<br/>chunks · embeddings"]
-        Indexer --> Index[("AI Search index")]
+        Indexer --> Index[("AI Search<br/>index")]
     end
 
-    Index -->|"hybrid search · top 5 chunks"| Agent
-
-    subgraph Query["Per question"]
-        Agent["Foundry agent<br/>gpt-5.4-mini"] -->|"answer + citations"| Client["ask_agent.py"]
-        Client -->|"text + sources"| App["Streamlit app<br/>app.py"]
-        App --> User(("Customer"))
+    subgraph Query["2 · Per question"]
+        User(("Customer")) --> App["Streamlit<br/>app.py"]
+        App --> Client["ask_agent.py"]
+        Client --> Agent["Foundry agent<br/>gpt-5.4-mini"]
     end
+
+    Index -->|"top 5 chunks<br/>hybrid search"| Agent
+    Client -.->|"24 test<br/>questions"| Eval["3 · Evaluation<br/>Foundry Evaluations"]
 ```
-
-The diagram follows the knowledge from the source documents to the customer's answer. The path of the question itself is shown in the sequence diagram below.
 
 **Indexing:** The Markdown documents are uploaded to Blob Storage. An AI Search indexer splits them into chunks
 of up to 2,000 characters (500 characters overlap), creates an embedding for each chunk with `text-embedding-3-small`
