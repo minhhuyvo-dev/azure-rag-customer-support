@@ -1,0 +1,117 @@
+# Evaluation Results
+
+How well does the Wildniswerk assistant answer customer questions, and what actually improved it?
+This page documents four full evaluation runs and the changes made between them.
+
+## Setup
+
+| | |
+|---|---|
+| **Test set** | 24 questions in 11 categories ([test_questions.jsonl](test_questions.jsonl)), each with an expected answer |
+| **Categories** | simple facts, details, multiple documents, product advice, not in documents, limits (no account access, off-topic, prompt injection), follow-up, unclear question, false assumption, complaint, English question |
+| **Pipeline** | [run_questions.py](run_questions.py) asks every question through the same `ask_agent()` function the Streamlit app uses, [evaluate.py](evaluate.py) scores the answers with Foundry Evaluations |
+| **Evaluators** | `groundedness` (is the answer supported by the retrieved chunks?), `relevance` (does it address the question?), `response_completeness` (does it cover the expected answer?), all on a 1–5 scale, passed at ≥ 3 |
+| **Judge model** | gpt-5.4-mini (same deployment as the agent) |
+
+Raw answers and per-question scores for every run are in [results/](results/).
+
+## Results
+
+| Run | Change | Groundedness | Relevance | Completeness |
+|---|---|---|---|---|
+| 1 | Baseline | 4.83 (24/24) | 4.33 (23/24) | 4.75 (24/24) |
+| 2 | Search returns 8 chunks instead of 5 (`top_k`) | 4.62 (23/24) | 4.21 (24/24) | 4.71 (24/24) |
+| 3 | Back to 5 chunks; rules for direct yes/no answers and multi-step cases | 4.71 (24/24) | 4.25 (24/24) | 4.71 (24/24) |
+| 4 | Reasoning effort `low`; rule for accessories; product document improved | 4.79 (24/24) | 4.25 (24/24) | 4.67 (24/24) |
+
+**The averages barely move.** They are already close to the maximum, and the judge scores the same
+kind of answer ±1 point between runs. The real changes only show up when reading individual answers,
+so every iteration below was judged question by question.
+
+## Iterations
+
+### Run 2: more search results (hypothesis rejected)
+
+**Observation:** Question 7 (exchange a jacket, customer in Austria) missed that the reorder ships for free.
+`versand.md`, which holds the free-shipping threshold, was not among the 5 retrieved chunks.
+
+**Change:** `top_k=8` in the search tool.
+
+**Result:** `versand.md` was now retrieved, but the agent *still* did not mention free shipping.
+The search context grew by 62 % (≈ 8,800 → 14,300 characters), which makes every question more expensive.
+Reverted to the default of 5.
+
+### Run 3: answer rules
+
+**Observation:** Several answers started with a misleading "Yes". For example, Q12 ("I live in Switzerland,
+can I pay by invoice?") was answered with "Yes, but only for Germany and Austria".
+
+**Change:** Two general rules in the agent instructions:
+start with the answer that applies *to this customer* ("No" if it is not possible for them), and check
+every step of a multi-step case (return *and* reorder) against all rules.
+
+**Result:** The yes/no rule worked: Q12 now starts with a clear "No". The multi-step rule did not fix Q7.
+
+### Run 4: reasoning and data quality
+
+**Root cause for Q7:** The debug output showed `reasoning effort = none` and `0 reasoning tokens`.
+gpt-5.4-mini answered without thinking first, so it never connected rules from different documents.
+
+**Change 1:** `reasoning=Reasoning(effort="low")` in the agent definition.
+Q7 was answered correctly in both targeted test runs, including the calculation
+(return 5.95 €, reorder 159 € → above the 120 € threshold → free shipping).
+Cost per question rose by roughly 25 % (407 instead of 178 output tokens, of which 133 reasoning tokens).
+
+**Change 2 (Q10):** "Can I use the Flamme Mini stove right out of the box?" The agent should name the matching
+gas cartridge. A sharper prompt rule only made it *offer* to name the cartridge. Adding one line to the product
+document (`Passendes Zubehör: Wildniswerk Gaskartusche 230 g (WW-KO-230, 6,95 €)`) fixed it immediately.
+
+## Key findings
+
+**1. Q7 needs two things at once: the right document *and* reasoning.**
+
+| Run | `versand.md` retrieved | Reasoning | Free shipping mentioned |
+|---|---|---|---|
+| 1 | no | none | no |
+| 2 | yes | none | no |
+| 3 | yes | none | no |
+| Test A | yes | low | **yes** |
+| Test B | yes | low | **yes** |
+| 4 | no | low | no |
+
+Whether `versand.md` is retrieved varies between runs because the agent writes its own search query, slightly
+differently each time. Reasoning fixed the second part of the problem, but retrieval remains unreliable for
+questions that need several documents.
+
+**2. Some problems are data problems, not prompt problems.** The Q10 accessory issue resisted two prompt changes
+and was solved by one line in the source document. Typical for RAG: if the connection is in the data, the model
+does not have to infer it.
+
+**3. Relevance penalizes correct refusals.** Questions whose answer is not in the documents (Q13 store in Hamburg,
+Q15 phone number, Q21 pitching a tent in strong wind) get the lowest relevance scores (2–4), although declining is
+exactly the intended behavior. The relevance judge only sees question and answer, not the documents,
+so to it an honest "this is not in my documents" looks like a non-answer.
+
+**4. The judge is lenient and noisy.** Averages near 5 and ±1 point variation for unchanged answers mean that a
+single run cannot prove small improvements. Reading the answers was more informative than the averages.
+
+## Cost
+
+| | Cost (approx.) |
+|---|---|
+| One question, reasoning `none` | 0.4 ct |
+| One question, reasoning `low` | 0.5 ct |
+| Full run (24 questions) + evaluation | 30–50 ct |
+| Partial run (`--ids 7 10`) | 1–2 ct |
+
+Most of the cost comes from input tokens (≈ 4,000 per question: instructions plus 5 search chunks),
+which is why `top_k=8` was a bad trade-off and reasoning `low` a good one.
+
+## Limitations and next steps
+
+- **One run per configuration.** Repeating each run 2–3 times would separate real changes from noise, at 2–3× the cost.
+- **Retrieval for multi-document questions.** Options: semantic ranking, or a document structure that keeps
+  related rules together (e.g. return and reshipping costs in one place).
+- **Judge = agent model.** A different or larger judge model would give a more independent rating.
+- **Test set size.** 24 questions cover the main behaviors, but one question per category (follow-up, complaint,
+  English) is thin.
