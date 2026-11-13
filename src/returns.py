@@ -6,7 +6,7 @@ Die Regeln entsprechen data/documents/rueckgabe.md.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -84,7 +84,7 @@ def check_return(
     if today > deadline:
         return ReturnCheck(
             False,
-            f"Die Rückgabefrist von {days} Tagen ist am {deadline.isoformat()} abgelaufen.",
+            f"Die Rückgabefrist von {days} Tagen ist am {deadline.strftime('%d.%m.%Y')} abgelaufen.",
             article_name=item["name"],
             deadline=deadline.isoformat(),
         )
@@ -99,6 +99,23 @@ def check_return(
         return_cost=cost,
         label_available=cost is not None,
     )
+
+
+def check_order(order_id: str, today: date | None = None, orders_file: Path = ORDERS_FILE) -> dict:
+    """Prüft alle Artikel einer Bestellung – das ist das Tool check_return für den Agenten.
+
+    Kunden kennen ihre Artikelnummern nicht ("die Jacke"). Deshalb bekommt der Agent alle Artikel
+    mit Prüfergebnis zurück und sieht selbst, welcher gemeint ist.
+    """
+    order = find_order(order_id, load_orders(orders_file))
+    if order is None:
+        return {"found": False, "reason": f"Die Bestellung {order_id} wurde nicht gefunden."}
+
+    items = [
+        {"article_number": item["article_number"], **asdict(check_return(order_id, item["article_number"], today, orders_file))}
+        for item in order["items"]
+    ]
+    return {"found": True, "order_id": order["order_id"], "country": order["country"], "items": items}
 
 
 def create_return(

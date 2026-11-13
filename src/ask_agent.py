@@ -1,14 +1,22 @@
-"""Stellt dem Wildniswerk-Agenten eine Frage und zeigt Antwort und Quellen."""
+"""Stellt dem Wildniswerk-Agenten eine Frage und zeigt Antwort und Quellen.
+
+Der Agent hat drei Werkzeuge: die Suche (läuft in Azure), check_return (lesend, führt diese
+Datei sofort aus) und create_return (schreibend, wird erst nach Bestätigung durch einen
+Menschen ausgeführt – siehe answer_pending_action).
+"""
 
 import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
+
+from returns import check_order, create_return
 
 # Wird bei jeder Frage mitgeschickt. Auf Englisch formuliert, damit das Modell
 # nicht schon durch die Sprache dieser Anweisung Richtung Deutsch gelenkt wird.
@@ -19,15 +27,36 @@ LANGUAGE_HINT = (
 )
 
 
+MAX_TOOL_ROUNDS = 5  # Schutz vor Endlosschleifen, falls der Agent immer wieder Tools aufruft
+
+# Foundry verwirft einen Lauf mit offenem Tool-Aufruf nach 10 Minuten. Wir bleiben knapp darunter,
+# damit nach einer späten Bestätigung nicht erst gespeichert wird und dann der Azure-Aufruf scheitert.
+PENDING_TIMEOUT_SECONDS = 9 * 60
+
+
+@dataclass
+class PendingAction:
+    """Ein Tool-Aufruf, der erst nach Bestätigung durch einen Menschen ausgeführt wird."""
+
+    call_id: str  # ID des Aufrufs – das Ergebnis muss mit derselben ID zurückgeschickt werden
+    name: str  # Name des Tools, hier "create_return"
+    arguments: dict  # z. B. {"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"}
+    response_id: str  # Antwort, in der der Aufruf steckt – dort setzen wir nach der Entscheidung an
+    created_at: float = field(default_factory=time.time)  # Zeitpunkt, für die 10-Minuten-Grenze
+    # Ergebnisse anderer Tools aus derselben Antwort, die zusammen mit der Entscheidung zurückgehen
+    other_outputs: list[dict] = field(default_factory=list)
+
+
 @dataclass
 class AgentAnswer:
     """Ergebnis einer Frage an den Agenten (ein Objekt mit benannten Feldern)."""
 
     text: str  # bereinigter Antworttext
     sources: list[str]  # Dateinamen der Quellen, z. B. ["versand.md"]
-    response_id: str  # ID dieser Antwort – für Folgefragen
+    response_id: str | None  # ID dieser Antwort – für Folgefragen
     context: str  # Rohtext der Suchergebnisse – für die Evaluation (Groundedness)
     language: str = "de"  # Sprache der Antwort ("de" oder "en") – für die Beschriftung der Quellen
+    pending_action: PendingAction | None = None  # wartet auf Bestätigung (z. B. Rückgabe anlegen)
 
 
 def ask_agent(
@@ -36,60 +65,191 @@ def ask_agent(
     question: str,
     previous_response_id: str | None = None,
     debug: bool = False,
-):
+    pending_action: PendingAction | None = None,
+) -> AgentAnswer:
     """Schickt eine Frage an den Agenten.
 
     previous_response_id: ID der letzten Antwort. Wird sie mitgegeben, kennt der Agent
     den bisherigen Gesprächsverlauf und versteht Folgefragen wie "Und wie schwer ist es?".
-
-    Gibt ein AgentAnswer-Objekt zurück.
+    pending_action: offene Aktion, die der Kunde weder bestätigt noch abgebrochen hat, sondern
+    stattdessen eine neue Frage stellt. Sie gilt dann als abgebrochen.
     """
-    # Nur bei Folgefragen auf die vorherige Antwort verweisen
-    extra_args = {}
-    if previous_response_id:
-        extra_args["previous_response_id"] = previous_response_id
+    # Statt nur des Fragetexts schicken wir zwei Nachrichten:
+    # 1. eine kurze Anweisung zur Antwortsprache (Rolle "developer"),
+    #    die direkt neben der Frage steht und dadurch stärker wirkt als in den Agent-Anweisungen
+    # 2. die eigentliche Frage des Kunden (Rolle "user")
+    input_items = [
+        {"type": "message", "role": "developer", "content": LANGUAGE_HINT},
+        {"type": "message", "role": "user", "content": question},
+    ]
+    if pending_action:
+        # Jeder Tool-Aufruf braucht ein Ergebnis, sonst lehnt Foundry die nächste Anfrage ab
+        input_items = cancel_outputs(pending_action) + input_items
+
+    # "required" zwingt den Agenten, bei jeder Frage ein Werkzeug zu nutzen (meist die Suche).
+    # Ohne das ("auto") entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
+    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, "required", debug)
+
+
+def answer_pending_action(
+    project_endpoint: str,
+    agent_name: str,
+    pending: PendingAction,
+    approved: bool,
+    debug: bool = False,
+) -> AgentAnswer:
+    """Führt eine offene Aktion nach der Entscheidung des Menschen aus (oder eben nicht).
+
+    approved=True:  Rückgabe anlegen – create_return() prüft dabei alle Regeln noch einmal.
+    approved=False: nichts anlegen, dem Agenten den Abbruch melden.
+    """
+    if time.time() - pending.created_at > PENDING_TIMEOUT_SECONDS:
+        # Zu spät: nichts speichern und ein neues Gespräch beginnen (response_id=None),
+        # weil Foundry den alten Lauf mit dem offenen Aufruf nicht mehr fortsetzt
+        return AgentAnswer(
+            text="Die Bestätigung ist leider abgelaufen. Bitte nenne mir dein Anliegen noch einmal.",
+            sources=[],
+            response_id=None,
+            context="",
+        )
+
+    if approved:
+        result = run_tool(pending.name, pending.arguments)
+    else:
+        result = {"created": False, "reason": "Der Kunde hat die Rückgabe abgebrochen."}
+
+    input_items = pending.other_outputs + [tool_output(pending.call_id, result)]
+    return run_agent(project_endpoint, agent_name, input_items, pending.response_id, "auto", debug)
+
+
+def run_agent(
+    project_endpoint: str,
+    agent_name: str,
+    input_items: list,
+    previous_response_id: str | None,
+    tool_choice: str,
+    debug: bool,
+) -> AgentAnswer:
+    """Spricht mit dem Agenten, bis er antwortet oder eine Bestätigung braucht.
+
+    Ruft der Agent check_return auf, führen wir es sofort aus und schicken das Ergebnis zurück –
+    danach antwortet er (oder ruft das nächste Tool auf). Ruft er create_return auf, halten wir an
+    und geben die offene Aktion an die App zurück.
+    """
+    responses = []  # alle Antworten dieser Runde – für Quellen und Suchkontext
+    pending = None
 
     with AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential()) as project:
         # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
         with project.get_openai_client() as openai:
-            # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
-            response = openai.responses.create(
-                # Statt nur des Fragetexts schicken wir zwei Nachrichten:
-                # 1. eine kurze Anweisung zur Antwortsprache (Rolle "developer"),
-                #    die direkt neben der Frage steht und dadurch stärker wirkt als in den Agent-Anweisungen
-                # 2. die eigentliche Frage des Kunden (Rolle "user")
-                input=[
-                    {"type": "message", "role": "developer", "content": LANGUAGE_HINT},
-                    {"type": "message", "role": "user", "content": question},
-                ],
-                # "required" zwingt den Agenten, bei jeder Frage das Such-Tool zu nutzen.
-                # Ohne das ("auto") entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
-                tool_choice="required",
-                extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
-                **extra_args,
-            )
+            for _ in range(MAX_TOOL_ROUNDS):
+                # Nur bei Folgefragen auf die vorherige Antwort verweisen
+                extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
+                response = openai.responses.create(
+                    input=input_items,
+                    tool_choice=tool_choice,
+                    # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
+                    extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
+                    **extra_args,
+                )
+                responses.append(response)
+                if debug:
+                    print_debug(response)
 
-    if debug:
-        # Zeigt, welche Schritte der Agent gemacht hat (z. B. Suchaufruf, dann Antwort)
-        print("[Debug] Schritte des Agenten:", [item.type for item in response.output])
-        # Welche Denk-Stufe (reasoning effort) das Modell tatsächlich genutzt hat
-        print("[Debug] Reasoning:", response.reasoning)
-        # Token-Verbrauch – Denk-Tokens werden als Output-Tokens abgerechnet
-        print("[Debug] Tokens:", response.usage)
+                calls = [item for item in response.output if item.type == "function_call"]
+                if not calls:
+                    break  # keine Tool-Aufrufe mehr: Das ist die fertige Antwort
+
+                # Lesende Tools sofort ausführen, das schreibende für die Bestätigung zurückhalten
+                outputs = []
+                for call in calls:
+                    arguments = parse_arguments(call.arguments)
+                    if call.name == "create_return":
+                        pending = PendingAction(call.call_id, call.name, arguments, response.id)
+                    else:
+                        outputs.append(tool_output(call.call_id, run_tool(call.name, arguments)))
+
+                if pending:
+                    pending.other_outputs = outputs
+                    break
+
+                # Ergebnisse zurückschicken. Jetzt "auto" statt "required" – sonst müsste der
+                # Agent schon wieder ein Tool aufrufen, statt endlich zu antworten.
+                input_items = outputs
+                previous_response_id = response.id
+                tool_choice = "auto"
+            else:
+                raise RuntimeError(f"Der Agent hat nach {MAX_TOOL_ROUNDS} Tool-Runden nicht geantwortet.")
+
+    return build_answer(responses, pending)
+
+
+def run_tool(name: str, arguments: dict) -> dict:
+    """Führt ein Function Tool aus. Die Argumente kommen vom Modell – also nicht blind vertrauen."""
+    if name not in ("check_return", "create_return"):
+        return {"error": f"Unbekanntes Werkzeug: {name}"}
+    try:
+        if not str(arguments.get("order_id", "")).strip():
+            # Kommt vor, wenn der Agent ein Tool nutzen muss (tool_choice="required"), aber noch keine Nummer hat
+            return {"error": "Keine Bestellnummer angegeben. Frag den Kunden nach seiner Bestellnummer."}
+        if name == "check_return":
+            return check_order(arguments["order_id"])
+        return create_return(arguments["order_id"], arguments["article_number"], arguments["reason"])
+    except (KeyError, TypeError, AttributeError) as error:
+        return {"error": f"Ungültige Argumente für {name}: {error}"}
+
+
+def parse_arguments(raw: str) -> dict:
+    """Wandelt die Tool-Argumente (JSON-Text) in ein dict um, bei kaputtem JSON in ein leeres."""
+    try:
+        arguments = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return arguments if isinstance(arguments, dict) else {}
+
+
+def tool_output(call_id: str, result: dict) -> dict:
+    """Verpackt ein Tool-Ergebnis so, wie Foundry es erwartet (dieselbe call_id wie der Aufruf)."""
+    return {"type": "function_call_output", "call_id": call_id, "output": json.dumps(result, ensure_ascii=False)}
+
+
+def cancel_outputs(pending: PendingAction) -> list[dict]:
+    """Ergebnisse für eine offene Aktion, die der Kunde übergangen hat: gilt als abgebrochen."""
+    cancelled = {"created": False, "reason": "Der Kunde hat nicht bestätigt, sondern etwas anderes gefragt."}
+    return pending.other_outputs + [tool_output(pending.call_id, cancelled)]
+
+
+def print_debug(response):
+    """Zeigt Schritte, Denk-Stufe und Token-Verbrauch einer Antwort."""
+    # Welche Schritte der Agent gemacht hat (z. B. Suchaufruf, Tool-Aufruf, Antwort)
+    print("[Debug] Schritte des Agenten:", [item.type for item in response.output])
+    for item in response.output:
+        if item.type == "function_call":
+            print(f"[Debug] Tool-Aufruf: {item.name}({item.arguments})")
+    # Welche Denk-Stufe (reasoning effort) das Modell tatsächlich genutzt hat
+    print("[Debug] Reasoning:", response.reasoning)
+    # Token-Verbrauch – Denk-Tokens werden als Output-Tokens abgerechnet
+    print("[Debug] Tokens:", response.usage)
+
+
+def build_answer(responses: list, pending: PendingAction | None) -> AgentAnswer:
+    """Baut aus den Antworten einer Runde das AgentAnswer-Objekt für App und Evaluation."""
+    final = responses[-1]
 
     # Quellen sammeln: Der Agent hängt Zitate als "Annotations" an den Antworttext
     sources = []
-    for item in response.output:
-        if item.type == "message":
-            for block in item.content:
-                for annotation in getattr(block, "annotations", None) or []:
-                    if annotation.type == "url_citation":
-                        source = annotation.title or annotation.url
-                        if source not in sources:
-                            sources.append(source)
+    for response in responses:
+        for item in response.output:
+            if item.type == "message":
+                for block in item.content:
+                    for annotation in getattr(block, "annotations", None) or []:
+                        if annotation.type == "url_citation":
+                            source = annotation.title or annotation.url
+                            if source not in sources:
+                                sources.append(source)
 
     # Antworttext aufräumen und Quellen aus der "Quelle:"-Zeile ergänzen
-    answer, text_sources = clean_answer(response.output_text)
+    answer, text_sources = clean_answer(final.output_text)
     for source in text_sources:
         if source not in sources:
             sources.append(source)
@@ -97,10 +257,12 @@ def ask_agent(
     return AgentAnswer(
         text=answer,
         sources=sources,
-        response_id=response.id,
-        context=extract_search_context(response),
+        response_id=final.id,
+        # Die Suche kann in jeder Runde passiert sein, deshalb alle Antworten auswerten
+        context="\n\n".join(c for c in (extract_search_context(r) for r in responses) if c),
         # Am Rohtext prüfen – clean_answer() hat die Quellenzeile schon entfernt
-        language=detect_language(response.output_text),
+        language=detect_language(final.output_text),
+        pending_action=pending,
     )
 
 
@@ -194,6 +356,14 @@ def main():
 
     # 3. Agent fragen
     result = ask_agent(project_endpoint, agent_name, question, debug=debug)
+
+    # Will der Agent eine Rückgabe anlegen, im Terminal um Bestätigung bitten (Mensch entscheidet)
+    if result.pending_action:
+        if result.text:
+            print(f"Agent:   {result.text}\n")
+        print(f"Der Agent möchte ausführen: {result.pending_action.name}({result.pending_action.arguments})")
+        approved = input("Bestätigen? (j/n): ").strip().lower() == "j"
+        result = answer_pending_action(project_endpoint, agent_name, result.pending_action, approved, debug)
 
     # 4. Ergebnis ausgeben
     print(f"Frage:   {question}\n")

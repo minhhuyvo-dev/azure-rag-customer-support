@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from returns import check_return, create_return
+from returns import check_order, check_return, create_return
 
 TODAY = date(2026, 11, 12)
 
@@ -28,7 +28,7 @@ def test_normale_rueckgabe_in_deutschland_ist_erlaubt_und_kostenlos():
 def test_frist_von_30_tagen_abgelaufen():
     result = check_return("WW-10198", "WW-ZE-101", TODAY)
     assert not result.allowed
-    assert "2026-10-28" in result.reason
+    assert "28.10.2026" in result.reason  # deutsches Datumsformat für den Kunden
 
 
 def test_sale_artikel_hat_nur_14_tage_frist():
@@ -73,6 +73,19 @@ def test_letzter_tag_der_frist_zaehlt_noch():
     # Lieferung 02.11. + 30 Tage = 02.12. – an diesem Tag geht es noch, einen Tag später nicht mehr
     assert check_return("WW-10234", "WW-BE-210", date(2026, 12, 2)).allowed
     assert not check_return("WW-10234", "WW-BE-210", date(2026, 12, 3)).allowed
+
+
+# --- check_order: alle Artikel einer Bestellung (Tool für den Agenten) ---
+
+def test_check_order_liefert_jeden_artikel_mit_ergebnis():
+    result = check_order("WW-10227", TODAY)
+    assert result["found"]
+    allowed = {item["article_number"]: item["allowed"] for item in result["items"]}
+    assert allowed == {"WW-KO-010": True, "WW-KO-230": False}
+
+
+def test_check_order_unbekannte_bestellung():
+    assert not check_order("WW-99999", TODAY)["found"]
 
 
 # --- create_return: speichert nur Erlaubtes ---
