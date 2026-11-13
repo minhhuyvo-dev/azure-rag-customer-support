@@ -1,0 +1,92 @@
+[
+  {
+    "order_id": "WW-10234",
+    "customer_name": "Lena Hoffmann",
+    "country": "DE",
+    "delivery_date": "2026-11-02",
+    "items": [
+      {
+        "article_number": "WW-BE-210",
+        "name": "Wildniswerk Sturmfest – Regenjacke",
+        "price": 159.00,
+        "sale": false
+      }
+    ]
+  },
+  {
+    "order_id": "WW-10198",
+    "customer_name": "Jonas Becker",
+    "country": "DE",
+    "delivery_date": "2026-09-28",
+    "items": [
+      {
+        "article_number": "WW-ZE-101",
+        "name": "Wildniswerk Solo 1 – Ultraleichtzelt",
+        "price": 249.00,
+        "sale": false
+      }
+    ]
+  },
+  {
+    "order_id": "WW-10211",
+    "customer_name": "Sophie Wagner",
+    "country": "DE",
+    "delivery_date": "2026-10-23",
+    "items": [
+      {
+        "article_number": "WW-SC-005",
+        "name": "Wildniswerk Nachtfalke -5 – Kunstfaserschlafsack",
+        "price": 111.20,
+        "sale": true
+      }
+    ]
+  },
+  {
+    "order_id": "WW-10227",
+    "customer_name": "Tim Schulz",
+    "country": "DE",
+    "delivery_date": "2026-11-05",
+    "items": [
+      {
+        "article_number": "WW-KO-010",
+        "name": "Wildniswerk Flamme Mini – Gaskocher",
+        "price": 49.00,
+        "sale": false
+      },
+      {
+        "article_number": "WW-KO-230",
+        "name": "Wildniswerk Gaskartusche 230 g",
+        "price": 6.95,
+        "sale": false
+      }
+    ]
+  },
+  {
+    "order_id": "WW-10230",
+    "customer_name": "Anna Gruber",
+    "country": "AT",
+    "delivery_date": "2026-11-06",
+    "items": [
+      {
+        "article_number": "WW-RU-022",
+        "name": "Wildniswerk Tagestour 22 – Tagesrucksack",
+        "price": 89.00,
+        "sale": false
+      }
+    ]
+  },
+  {
+    "order_id": "WW-10241",
+    "customer_name": "Luca Meier",
+    "country": "CH",
+    "delivery_date": "2026-11-08",
+    "items": [
+      {
+        "article_number": "WW-LI-400",
+        "name": "Wildniswerk Lichtblick 400 – Stirnlampe",
+        "price": 44.00,
+        "sale": false
+      }
+    ]
+  }
+]

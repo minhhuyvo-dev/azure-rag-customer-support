@@ -1,0 +1,142 @@
+"""Rückgaben prüfen und anlegen – die Geschäftsregeln stehen hier im Code, nicht im Prompt.
+
+Der Agent darf eine Rückgabe nur *vorschlagen*. Ob sie erlaubt ist, entscheidet check_return(),
+angelegt wird sie erst nach Bestätigung durch einen Menschen mit create_return().
+Die Regeln entsprechen data/documents/rueckgabe.md.
+"""
+
+import json
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+DATA_FOLDER = Path(__file__).resolve().parent.parent / "data"
+ORDERS_FILE = DATA_FOLDER / "orders.json"    # fiktive Bestellungen (fest, im Repo)
+RETURNS_FILE = DATA_FOLDER / "returns.json"  # angelegte Rückgaben (entsteht beim Benutzen)
+
+# --- Regeln aus rueckgabe.md ---
+RETURN_DAYS = 30       # normale Rückgabefrist ab Lieferung
+SALE_RETURN_DAYS = 14  # verkürzte Frist für reduzierte Artikel
+
+# Artikel, die nie zurückgegeben werden können, mit Begründung
+EXCLUDED_ARTICLES = {
+    "WW-KO-230": "Gaskartuschen sind aus Sicherheitsgründen (Gefahrgut) von der Rückgabe ausgeschlossen.",
+}
+
+# Rücksendekosten je Land (None = Kunde trägt die Kosten selbst, kein Etikett)
+RETURN_COST = {"DE": 0.00, "AT": 5.95, "CH": None}
+
+
+@dataclass
+class ReturnCheck:
+    """Ergebnis der Prüfung – wird später als Tool-Ergebnis an den Agenten geschickt."""
+
+    allowed: bool
+    reason: str
+    article_name: str | None = None
+    deadline: str | None = None        # letzter Rückgabetag, z. B. "2026-12-02"
+    return_cost: float | None = None   # Rücksendekosten in Euro
+    label_available: bool = False      # gibt es ein Rücksendeetikett?
+
+
+def load_orders(orders_file: Path = ORDERS_FILE) -> list[dict]:
+    """Liest alle Bestellungen aus der JSON-Datei."""
+    return json.loads(orders_file.read_text(encoding="utf-8"))
+
+
+def find_order(order_id: str, orders: list[dict]) -> dict | None:
+    """Sucht eine Bestellung über ihre Nummer, Groß-/Kleinschreibung egal."""
+    for order in orders:
+        if order["order_id"].upper() == order_id.strip().upper():
+            return order
+    return None
+
+
+def check_return(
+    order_id: str,
+    article_number: str,
+    today: date | None = None,
+    orders_file: Path = ORDERS_FILE,
+) -> ReturnCheck:
+    """Prüft, ob ein Artikel aus einer Bestellung zurückgegeben werden darf. Ändert nichts."""
+    today = today or date.today()  # Tests übergeben ein festes Datum
+
+    # 1. Gibt es die Bestellung?
+    order = find_order(order_id, load_orders(orders_file))
+    if order is None:
+        return ReturnCheck(False, f"Die Bestellung {order_id} wurde nicht gefunden.")
+
+    # 2. Ist der Artikel in dieser Bestellung?
+    item = next(
+        (i for i in order["items"] if i["article_number"].upper() == article_number.strip().upper()),
+        None,
+    )
+    if item is None:
+        return ReturnCheck(False, f"Der Artikel {article_number} ist nicht in der Bestellung {order_id}.")
+
+    # 3. Ist der Artikel grundsätzlich ausgeschlossen?
+    if item["article_number"] in EXCLUDED_ARTICLES:
+        return ReturnCheck(False, EXCLUDED_ARTICLES[item["article_number"]], article_name=item["name"])
+
+    # 4. Läuft die Frist noch? (Sale: 14 Tage, sonst 30 Tage ab Lieferung)
+    days = SALE_RETURN_DAYS if item["sale"] else RETURN_DAYS
+    deadline = date.fromisoformat(order["delivery_date"]) + timedelta(days=days)
+    if today > deadline:
+        return ReturnCheck(
+            False,
+            f"Die Rückgabefrist von {days} Tagen ist am {deadline.isoformat()} abgelaufen.",
+            article_name=item["name"],
+            deadline=deadline.isoformat(),
+        )
+
+    # 5. Erlaubt – Kosten und Etikett hängen vom Land ab
+    cost = RETURN_COST[order["country"]]
+    return ReturnCheck(
+        True,
+        f"Rückgabe möglich (Frist {days} Tage).",
+        article_name=item["name"],
+        deadline=deadline.isoformat(),
+        return_cost=cost,
+        label_available=cost is not None,
+    )
+
+
+def create_return(
+    order_id: str,
+    article_number: str,
+    reason: str,
+    today: date | None = None,
+    orders_file: Path = ORDERS_FILE,
+    returns_file: Path = RETURNS_FILE,
+) -> dict:
+    """Legt eine Rückgabe an – nur nach Bestätigung durch einen Menschen aufrufen.
+
+    Prüft vorher noch einmal alle Regeln: Selbst wenn der Agent falsche Daten liefert,
+    wird nichts Unerlaubtes gespeichert.
+    """
+    today = today or date.today()
+    check = check_return(order_id, article_number, today, orders_file)
+    if not check.allowed:
+        return {"created": False, "reason": check.reason}
+
+    # Bisherige Rückgaben laden und fortlaufende Nummer vergeben (RT-0001, RT-0002, …)
+    returns = json.loads(returns_file.read_text(encoding="utf-8")) if returns_file.exists() else []
+    return_id = f"RT-{len(returns) + 1:04d}"
+
+    returns.append({
+        "return_id": return_id,
+        "order_id": order_id.strip().upper(),
+        "article_number": article_number.strip().upper(),
+        "article_name": check.article_name,
+        "reason": reason,
+        "created_on": today.isoformat(),
+    })
+    returns_file.write_text(json.dumps(returns, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "created": True,
+        "return_id": return_id,
+        "article_name": check.article_name,
+        "return_cost": check.return_cost,
+        "label_available": check.label_available,
+    }

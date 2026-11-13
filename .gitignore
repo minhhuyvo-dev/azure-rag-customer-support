@@ -224,3 +224,6 @@ CLAUDE.md
 
 # macOS
 .DS_Store
+
+# Beim Benutzen angelegte Rückgaben (Laufzeitdaten)
+data/returns.json
