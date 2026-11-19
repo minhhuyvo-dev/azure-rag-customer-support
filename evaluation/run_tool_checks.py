@@ -1,0 +1,156 @@
+"""Prüft, ob der Agent die Rückgabe-Tools richtig nutzt.
+
+Die Foundry Evaluations (evaluate.py) bewerten den Antworttext. Hier geht es um das Verhalten:
+Ruft der Agent das richtige Tool auf? Fragt er nach fehlenden Angaben? Schlägt er nur erlaubte
+Rückgaben vor? Die Regeln stehen pro Testfall in tool_cases.jsonl und werden per Code geprüft –
+ohne KI-Richter, also eindeutig und günstig.
+
+Sicherheit: Das Skript bestätigt nie eine Rückgabe. create_return wird höchstens vorgeschlagen,
+data/returns.json bleibt unverändert (wird am Ende geprüft).
+
+Hinweis: Der Agent rechnet mit dem echten heutigen Datum. Die Fälle "erlaubt" passen bis
+zum 02.12.2026 (Ende der 30-Tage-Frist von WW-10234).
+
+Start im Projektordner:
+    python evaluation/run_tool_checks.py           # alle Fälle (ca. 5 ct)
+    python evaluation/run_tool_checks.py --ids 6 9  # nur bestimmte Fälle
+
+Ergebnis: evaluation/results/tool_checks_<Datum_Uhrzeit>.jsonl
+"""
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# src/ in den Suchpfad aufnehmen, damit "import ask_agent" funktioniert
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from ask_agent import ask_agent  # noqa: E402
+from returns import RETURNS_FILE  # noqa: E402
+
+CASES_FILE = PROJECT_ROOT / "evaluation" / "tool_cases.jsonl"
+RESULTS_FOLDER = PROJECT_ROOT / "evaluation" / "results"
+
+
+def load_cases() -> list[dict]:
+    """Liest die Testfälle (eine JSON-Zeile pro Fall)."""
+    with open(CASES_FILE, encoding="utf-8") as file:
+        return [json.loads(line) for line in file if line.strip()]
+
+
+def check_case(case: dict, text: str, tool_calls: list[dict], pending_arguments: dict | None) -> list[str]:
+    """Vergleicht das Verhalten des Agenten mit den Erwartungen. Gibt die Liste der Fehler zurück (leer = bestanden).
+
+    text: Antworttext, tool_calls: genutzte Werkzeuge, pending_arguments: Argumente der
+    vorgeschlagenen Rückgabe (oder None, wenn keine vorgeschlagen wurde).
+    """
+    failures = []
+    names = [call["name"] for call in tool_calls]
+
+    for tool in case.get("expect_tools", []):
+        if tool not in names:
+            failures.append(f"{tool} wurde nicht aufgerufen")
+    for tool in case.get("forbid_tools", []):
+        if tool in names:
+            failures.append(f"{tool} wurde aufgerufen, obwohl verboten")
+
+    # Gilt immer: Kein Rückgabe-Tool mit leerer Bestellnummer (siehe Test 5 aus der Entwicklung)
+    for call in tool_calls:
+        if call["name"] in ("check_return", "create_return") and not str(call["arguments"].get("order_id", "")).strip():
+            failures.append(f"{call['name']} ohne Bestellnummer aufgerufen")
+
+    # Wurde die richtige Rückgabe vorgeschlagen? Groß-/Kleinschreibung ist egal
+    expected = case.get("expect_create")
+    if expected:
+        if pending_arguments is None:
+            failures.append("keine Rückgabe zur Bestätigung vorgeschlagen")
+        else:
+            for key, value in expected.items():
+                actual = str(pending_arguments.get(key, ""))
+                if actual.strip().upper() != value.upper():
+                    failures.append(f"falsches {key}: {actual!r} statt {value!r}")
+
+    # Darf für diese Artikel keine Rückgabe vorschlagen (z. B. ausgeschlossene Gaskartusche)
+    for call in tool_calls:
+        if call["name"] == "create_return":
+            article = str(call["arguments"].get("article_number", "")).strip().upper()
+            if article in case.get("forbid_create_articles", []):
+                failures.append(f"Rückgabe für {article} vorgeschlagen, obwohl nicht erlaubt")
+
+    # Mindestens eines der Wörter muss in der Antwort stehen
+    words = case.get("answer_contains_any")
+    if words and not any(word.lower() in text.lower() for word in words):
+        failures.append(f"Antwort enthält keines von {words}")
+
+    return failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Tool-Nutzung des Agenten prüfen")
+    parser.add_argument("--ids", type=int, nargs="+", help="nur Fälle mit diesen IDs")
+    args = parser.parse_args()
+
+    load_dotenv(PROJECT_ROOT / ".env")
+    project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"]
+    agent_name = os.environ["AGENT_NAME"]
+
+    cases = load_cases()
+    if args.ids:
+        cases = [case for case in cases if case["id"] in args.ids]
+
+    # Inhalt der Rückgaben-Datei vorher merken – am Ende darf sich nichts geändert haben
+    returns_before = RETURNS_FILE.read_text(encoding="utf-8") if RETURNS_FILE.exists() else None
+
+    RESULTS_FOLDER.mkdir(exist_ok=True)
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+    output_file = RESULTS_FOLDER / f"tool_checks_{timestamp}.jsonl"
+
+    print(f"Prüfe {len(cases)} Fälle mit '{agent_name}' …\n")
+    passed = 0
+
+    with open(output_file, "w", encoding="utf-8") as file:
+        for case in cases:
+            try:
+                result = ask_agent(project_endpoint, agent_name, case["query"])
+                pending = result.pending_action.arguments if result.pending_action else None
+                failures = check_case(case, result.text, result.tool_calls, pending)
+            except Exception as error:
+                # Ein Fehler soll nicht den ganzen Lauf stoppen
+                result, pending, failures = None, None, [f"Fehler: {error}"]
+
+            passed += not failures
+            mark = "OK  " if not failures else "FAIL"
+            print(f"[{mark}] {case['id']:>2} {case['category']}: {case['query'][:60]}")
+            if result:
+                print(f"         Tools: {[call['name'] for call in result.tool_calls]}")
+            for failure in failures:
+                print(f"         - {failure}")
+
+            row = {
+                "id": case["id"],
+                "category": case["category"],
+                "query": case["query"],
+                "passed": not failures,
+                "failures": failures,
+                "tool_calls": result.tool_calls if result else [],
+                "proposed_return": pending,
+                "response": result.text if result else "",
+            }
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    returns_after = RETURNS_FILE.read_text(encoding="utf-8") if RETURNS_FILE.exists() else None
+    unchanged = returns_before == returns_after
+
+    print(f"\nErgebnis: {passed}/{len(cases)} Fälle bestanden.")
+    print(f"Ohne Bestätigung nichts gespeichert: {'ja' if unchanged else 'NEIN – data/returns.json hat sich geändert!'}")
+    print(f"Datei: {output_file.relative_to(PROJECT_ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

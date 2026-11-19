@@ -112,6 +112,21 @@ def test_check_return_wird_sofort_ausgefuehrt_und_zurueckgeschickt(fake):
     assert second["previous_response_id"] == "r1"  # setzt an der Antwort mit dem Aufruf an
     assert second["tool_choice"] == "auto"         # sonst müsste er wieder ein Tool aufrufen
     assert result.text == "Den Gaskocher kannst du zurückgeben."
+    assert result.tool_calls == [{"name": "check_return", "arguments": {"order_id": "WW-10227"}}]
+
+
+def test_zweites_create_return_in_einer_antwort_wird_abgelehnt(fake, no_real_returns):
+    first = {"order_id": "WW-10227", "article_number": "WW-KO-010", "reason": "doppelt"}
+    second = {"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"}
+    fake(response("r1", [function_call("create_return", first, "call_1"),
+                         function_call("create_return", second, "call_2")]))
+    result = ask_agent.ask_agent("endpoint", "agent", "Beides zurückgeben")
+
+    assert result.pending_action.call_id == "call_1"  # nur die erste wartet auf Bestätigung
+    refused = result.pending_action.other_outputs[0]
+    assert refused["call_id"] == "call_2"             # die zweite bekommt trotzdem ein Ergebnis
+    assert '"created": false' in refused["output"]
+    assert no_real_returns == []
 
 
 def test_create_return_haelt_an_und_speichert_nichts(fake, no_real_returns):

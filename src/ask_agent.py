@@ -57,6 +57,8 @@ class AgentAnswer:
     context: str  # Rohtext der Suchergebnisse – für die Evaluation (Groundedness)
     language: str = "de"  # Sprache der Antwort ("de" oder "en") – für die Beschriftung der Quellen
     pending_action: PendingAction | None = None  # wartet auf Bestätigung (z. B. Rückgabe anlegen)
+    # Alle Tool-Aufrufe dieser Runde, z. B. [{"name": "check_return", "arguments": {...}}] – für die Evaluation
+    tool_calls: list[dict] = field(default_factory=list)
 
 
 def ask_agent(
@@ -164,8 +166,13 @@ def run_agent(
                 outputs = []
                 for call in calls:
                     arguments = parse_arguments(call.arguments)
-                    if call.name == "create_return":
+                    if call.name == "create_return" and pending is None:
                         pending = PendingAction(call.call_id, call.name, arguments, response.id)
+                    elif call.name == "create_return":
+                        # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,
+                        # sonst lehnt Foundry die nächste Anfrage ab
+                        refused = {"created": False, "reason": "Bitte immer nur eine Rückgabe auf einmal anlegen."}
+                        outputs.append(tool_output(call.call_id, refused))
                     else:
                         outputs.append(tool_output(call.call_id, run_tool(call.name, arguments)))
 
@@ -263,7 +270,20 @@ def build_answer(responses: list, pending: PendingAction | None) -> AgentAnswer:
         # Am Rohtext prüfen – clean_answer() hat die Quellenzeile schon entfernt
         language=detect_language(final.output_text),
         pending_action=pending,
+        tool_calls=collect_tool_calls(responses),
     )
+
+
+def collect_tool_calls(responses: list) -> list[dict]:
+    """Listet alle Werkzeuge, die der Agent genutzt hat – die Suche heißt hier einfach "search"."""
+    calls = []
+    for response in responses:
+        for item in response.output:
+            if item.type == "function_call":
+                calls.append({"name": item.name, "arguments": parse_arguments(item.arguments)})
+            elif item.type == "azure_ai_search_call":
+                calls.append({"name": "search", "arguments": {}})
+    return calls
 
 
 def detect_language(text: str) -> str:
