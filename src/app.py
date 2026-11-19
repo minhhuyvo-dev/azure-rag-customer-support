@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 
 # Streamlit nimmt den Ordner des Skripts (src/) in den Suchpfad auf,
 # deshalb können wir ask_agent.py direkt importieren
-from ask_agent import ask_agent
+from ask_agent import answer_pending_action, ask_agent
+from returns import check_return
 
 # Konfiguration aus der .env-Datei laden
 load_dotenv()
@@ -67,11 +68,21 @@ if "last_response_id" not in st.session_state:
     st.session_state.last_response_id = None
 if "chip_question" not in st.session_state:
     st.session_state.chip_question = None  # per Klick gewählte Beispielfrage
+if "pending_action" not in st.session_state:
+    # Aktion, die der Agent ausführen möchte (z. B. Rückgabe anlegen) und die auf Bestätigung wartet
+    st.session_state.pending_action = None
+if "decision" not in st.session_state:
+    st.session_state.decision = None  # True = bestätigt, False = abgebrochen, None = noch nichts geklickt
 
 
 def choose_example(question: str):
     """Wird beim Klick auf einen Chip ausgeführt – noch bevor die Seite neu gezeichnet wird."""
     st.session_state.chip_question = question
+
+
+def decide(approved: bool):
+    """Wird beim Klick auf "Bestätigen" oder "Abbrechen" ausgeführt."""
+    st.session_state.decision = approved
 
 
 # --- Seitenleiste: kompakte Projektinfo für Recruiter ---
@@ -98,6 +109,7 @@ with st.sidebar:
         if st.button("Chat leeren", icon=":material/delete:", width="stretch", type="tertiary"):
             st.session_state.messages = []
             st.session_state.last_response_id = None  # neues Gespräch ohne alten Verlauf
+            st.session_state.pending_action = None
             st.rerun()
 
 
@@ -133,23 +145,78 @@ def source_label(language: str, count: int) -> str:
     return "Quelle" if count == 1 else "Quellen"
 
 
-# --- Neue Frage: aus dem Eingabefeld oder per Klick auf einen Chip ---
-# Das Eingabefeld steht immer unten, egal wo es im Code aufgerufen wird. Wir lesen die Frage
-# schon hier, damit sie sofort im Verlauf erscheint und die Chips verschwinden.
+def describe_cost(cost: float | None) -> str:
+    """Rücksendekosten für die Karte: kostenlos, Betrag oder auf eigene Kosten."""
+    if cost is None:
+        return "auf eigene Kosten (kein Rücksendeetikett)"
+    if cost == 0:
+        return "kostenlos, mit Rücksendeetikett"
+    return f"{cost:.2f} €".replace(".", ",") + " (wird von der Erstattung abgezogen)"
+
+
+def show_confirmation(pending):
+    """Karte mit der geplanten Rückgabe und den Buttons – hier entscheidet der Mensch.
+
+    Die Angaben prüfen wir lokal mit check_return() nach (kostenlos, ohne Azure),
+    statt dem Agenten blind zu glauben.
+    """
+    args = pending.arguments
+    check = check_return(args.get("order_id", ""), args.get("article_number", ""))
+    with bubble("assistant", "confirm"):
+        st.markdown("**Rückgabe anlegen?**")
+        st.markdown(
+            f"- **Bestellung:** {args.get('order_id', '–')}\n"
+            f"- **Artikel:** {check.article_name or args.get('article_number', '–')}\n"
+            f"- **Grund:** {args.get('reason', '–')}\n"
+            + (f"- **Rücksendung:** {describe_cost(check.return_cost)}" if check.allowed else "")
+        )
+        if not check.allowed:
+            st.warning(check.reason, icon=":material/block:")
+        with st.container(horizontal=True, key="confirm-buttons"):
+            # Bestätigen nur, wenn die Regeln es erlauben – entschieden wird trotzdem noch einmal in returns.py
+            st.button("Bestätigen", type="primary", icon=":material/check:",
+                      on_click=decide, args=(True,), disabled=not check.allowed)
+            st.button("Abbrechen", icon=":material/close:", on_click=decide, args=(False,))
+
+
+def run_with_typing(call):
+    """Zeigt hüpfende Punkte in einer Bot-Blase, solange call() läuft. Bei Fehlern: Meldung, None."""
+    with bubble("assistant", "typing"):
+        typing = st.empty()  # Platzhalter, der später geleert wird
+        typing.html(TYPING_HTML)
+        try:
+            return call()
+        except Exception as error:
+            # Fehler freundlich anzeigen, statt die App abstürzen zu lassen
+            typing.error(f"Bei der Anfrage ist ein Fehler aufgetreten: {error}")
+            return None
+
+
+# --- Neue Eingabe: Frage aus dem Eingabefeld, Klick auf einen Chip oder auf einen Button der Karte ---
+# Das Eingabefeld steht immer unten, egal wo es im Code aufgerufen wird.
 question = st.chat_input("Deine Frage an den Kundenservice …") or st.session_state.chip_question
 st.session_state.chip_question = None
+decision = st.session_state.decision if st.session_state.pending_action else None
+st.session_state.decision = None
+
+# Was als neue Nachricht des Kunden erscheint – die Entscheidung auf der Karte zählt auch dazu
 if question:
-    st.session_state.messages.append({"role": "user", "content": question})
+    new_input = question
+elif decision is not None:
+    new_input = "Rückgabe bestätigt" if decision else "Rückgabe abgebrochen"
+else:
+    new_input = None
 
 # --- Begrüßung (wird nur angezeigt, nicht gespeichert) ---
 show_message({"role": "assistant", "content": WELCOME_TEXT}, "welcome")
 
+# Feste Platzhalter für Chips und Karte: Streamlit zeigt Elemente des vorigen Durchlaufs blass
+# weiter an, bis der neue fertig ist. Ohne Platzhalter würde die neue Nachricht in die alte
+# Chip-Zeile bzw. Karte rutschen, solange der Agent antwortet. empty() entfernt sie sofort.
+
 # --- Beispielfragen als Chips, nur solange der Chat leer ist ---
-# Fester Platzhalter: Streamlit zeigt Elemente des vorigen Durchlaufs blass weiter an, bis der
-# neue fertig ist. Ohne Platzhalter würde die erste Nachricht in die alte Chip-Zeile rutschen,
-# solange der Agent antwortet. empty() entfernt die Chips sofort.
 chips_slot = st.empty()
-if st.session_state.messages:
+if st.session_state.messages or new_input:
     chips_slot.empty()
 else:
     with chips_slot.container(horizontal=True, key="chips"):
@@ -160,28 +227,45 @@ else:
 for index, message in enumerate(st.session_state.messages):
     show_message(message, str(index))
 
-# --- Antwort holen: währenddessen hüpfende Punkte in einer Bot-Blase ---
-if question:
-    with bubble("assistant", "typing"):
-        typing = st.empty()  # Platzhalter, der später geleert wird
-        typing.html(TYPING_HTML)
-        try:
-            result = ask_agent(
-                PROJECT_ENDPOINT,
-                AGENT_NAME,
-                question,
-                previous_response_id=st.session_state.last_response_id,
-            )
-        except Exception as error:
-            # Fehler freundlich anzeigen, statt die App abstürzen zu lassen
-            typing.error(f"Bei der Anfrage ist ein Fehler aufgetreten: {error}")
-            st.session_state.messages.pop()  # unbeantwortete Frage nicht im Verlauf lassen
-            st.stop()
+# --- Wartet eine Aktion auf Bestätigung? Dann die Karte zeigen (nur solange nichts Neues kam) ---
+card_slot = st.empty()
+if st.session_state.pending_action and not new_input:
+    with card_slot.container():
+        show_confirmation(st.session_state.pending_action)
+else:
+    card_slot.empty()
 
+# --- Neue Eingabe beantworten: währenddessen hüpfende Punkte in einer Bot-Blase ---
+if new_input:
+    # Die neue Nachricht erscheint sofort, in den Verlauf kommt sie erst nach erfolgreicher Antwort
+    show_message({"role": "user", "content": new_input}, "new")
+
+    # Die offene Aktion wird jetzt erledigt – egal ob bestätigt, abgebrochen oder durch eine neue Frage
+    pending = st.session_state.pending_action
+    st.session_state.pending_action = None
+
+    if question:
+        # Mit pending_action gilt eine übergangene Karte als abgebrochen (siehe ask_agent)
+        result = run_with_typing(lambda: ask_agent(
+            PROJECT_ENDPOINT,
+            AGENT_NAME,
+            question,
+            previous_response_id=st.session_state.last_response_id,
+            pending_action=pending,
+        ))
+    else:
+        result = run_with_typing(lambda: answer_pending_action(PROJECT_ENDPOINT, AGENT_NAME, pending, decision))
+
+    if result is None:
+        st.stop()  # Fehlermeldung steht schon da; die unbeantwortete Eingabe kommt nicht in den Verlauf
+
+    st.session_state.messages.append({"role": "user", "content": new_input})
     st.session_state.last_response_id = result.response_id
-    st.session_state.messages.append(
-        {"role": "assistant", "content": result.text, "sources": result.sources, "language": result.language}
-    )
-    # Seite neu zeichnen: Die Antwort erscheint aus dem Verlauf, die Punkte verschwinden
-    # (kein neuer Azure-Aufruf: beim Neuzeichnen gibt es keine neue Frage)
+    st.session_state.pending_action = result.pending_action  # neue Karte, falls der Agent etwas anlegen will
+    if result.text:  # bei einer reinen Aktion ohne Begleittext keine leere Blase zeigen
+        st.session_state.messages.append(
+            {"role": "assistant", "content": result.text, "sources": result.sources, "language": result.language}
+        )
+    # Seite neu zeichnen: Die Antwort (und ggf. die Karte) erscheint, die Punkte verschwinden
+    # (kein neuer Azure-Aufruf: beim Neuzeichnen gibt es keine neue Eingabe)
     st.rerun()

@@ -124,3 +124,11 @@
     color: #FFFFFF;
 }
 [data-testid="stChatInputSubmitButton"]:disabled { background: #CFC8B8; }
+
+/* ---------- 7. Bestätigungs-Karte (Rückgabe anlegen) ---------- */
+/* Weiß mit Rahmen statt Sand-Ton: hebt sich von normalen Antworten ab, hier ist eine Entscheidung nötig */
+.st-key-bubble-assistant-confirm {
+    background: #FFFFFF;
+    border: 1px solid #CFC8B8;
+}
+.st-key-confirm-buttons button { min-height: 0; padding: 0.35rem 0.95rem; border-radius: 999px; }
