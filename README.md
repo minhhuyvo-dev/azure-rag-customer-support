@@ -4,7 +4,8 @@
 
 A customer support assistant for **Wildniswerk**, a fictional outdoor online shop. It answers questions about
 returns, shipping, warranty, payment and products **only from the shop's own documents**, cites its sources
-and says so when something is not in the documents instead of guessing.
+and says so when something is not in the documents instead of guessing. It can also **check and create returns**
+for (fictional) orders, but only after the customer confirms on a confirmation card.
 
 Built with **Azure AI Search** (vector search), a **Microsoft Foundry agent** (gpt-5.4-mini) and **Streamlit**,
 and measured with **Foundry Evaluations**.
@@ -25,7 +26,9 @@ and measured with **Foundry Evaluations**.
 - **Grounded answers with sources:** every answer is based on retrieved document chunks and lists the source files below it.
 - **Honest about gaps:** questions outside the documents (phone number, store locations, tent pitching tips) are declined instead of answered from general knowledge.
 - **Conversation-aware:** follow-up questions ("And how heavy is it?"), corrections and topic changes; answers in German or English.
-- **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, see [Evaluation](#evaluation).
+- **Actions with human approval:** the agent checks returns with a read-only tool and proposes a return with a write tool.
+  The app only creates the return after the customer clicks *Bestätigen* (confirm), and the business rules are enforced in code, not by the model.
+- **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, plus 9 code-based checks of the tool use, see [Evaluation](#evaluation).
 - **No keys in code:** own scripts sign in with `az login` (`DefaultAzureCredential`), the agent reaches AI Search through a managed identity and RBAC.
 
 ## Screenshots
@@ -42,6 +45,13 @@ and measured with **Foundry Evaluations**.
   <em>Questions in English are answered in English, translated from the German documents, including a follow-up question.</em>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/return-card.png" width="600" alt="Confirmation card for a return: order, item, reason and return cost with Confirm and Cancel buttons">
+  <br>
+  <em>Return with human approval: the agent checked the order and proposes a return. Nothing is saved until the
+  customer confirms. The return cost (5.95 € for Austria) comes from the rules in code.</em>
+</p>
+
 ## Architecture
 
 ```mermaid
@@ -56,6 +66,7 @@ flowchart LR
         User(("Customer")) --> App["Streamlit<br/>app.py"]
         App --> Client["ask_agent.py"]
         Client --> Agent["Foundry agent<br/>gpt-5.4-mini"]
+        Client <-->|"function tools"| Returns["returns.py<br/>orders.json"]
     end
 
     Index -->|"top 5 chunks<br/>hybrid search"| Agent
@@ -71,8 +82,12 @@ runs a hybrid search (vector + keyword) on the index, signed in with its managed
 retrieved chunks and returns citations. `ask_agent()` turns the source line into a source list and keeps the
 response ID so follow-up questions have the conversation context.
 
+**Returns:** For return requests the agent calls function tools instead of searching. The tools are only *described*
+in Foundry. `ask_agent()` executes them locally in `returns.py`, which checks deadlines, excluded items and return
+costs against the fictional orders in `data/orders.json`.
+
 **Evaluation:** `run_questions.py` sends the 24 test questions through the same `ask_agent()` function the app uses,
-and `evaluate.py` scores the answers with Foundry Evaluations.
+and `evaluate.py` scores the answers with Foundry Evaluations. `run_tool_checks.py` checks the tool use by code.
 
 ### Flow of a single question
 
@@ -98,6 +113,41 @@ sequenceDiagram
     App-->>User: answer with source list
 ```
 
+### Flow of a return (human in the loop)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as Customer
+    participant App as Streamlit app
+    participant Client as ask_agent.py
+    participant Agent as Foundry agent
+    participant Rules as returns.py
+
+    User->>App: "Return the backpack from WW-10230, too small"
+    App->>Client: ask_agent(question)
+    Client->>Agent: question
+    Agent-->>Client: function call check_return(order_id)
+    Client->>Rules: check_order() (read-only, runs automatically)
+    Rules-->>Client: per item: allowed, reason, deadline, cost
+    Client->>Agent: tool output
+    Agent-->>Client: function call create_return(order, item, reason)
+    Note over Client: write tool: stop and wait<br/>(PendingAction)
+    Client-->>App: pending action
+    App-->>User: confirmation card
+    User->>App: Confirm (or Cancel / new question)
+    App->>Client: answer_pending_action(approved)
+    Client->>Rules: create_return() re-checks all rules, saves
+    Rules-->>Client: return ID, cost, label
+    Client->>Agent: tool output
+    Agent-->>Client: confirmation text
+    App-->>User: "Your return RT-… has been created"
+```
+
+The model can only *propose* a return. Three layers keep it safe: the agent instructions, the customer's
+confirmation, and `create_return()`, which applies the rules again no matter what the model sent. A cancelled card,
+a new question instead of a click or a confirmation after more than 9 minutes creates nothing.
+
 ## Tech stack
 
 | Component | Service / library | Purpose |
@@ -105,11 +155,11 @@ sequenceDiagram
 | Documents | Azure Blob Storage | Source files for the index |
 | Retrieval | Azure AI Search (Free tier) | Chunking, embeddings, hybrid vector + keyword search |
 | Embeddings | text-embedding-3-small (Global Standard) | Vector representation of chunks and queries |
-| Agent | Microsoft Foundry prompt agent, gpt-5.4-mini (Global Standard) | Answers from search results, citations, follow-ups |
+| Agent | Microsoft Foundry prompt agent, gpt-5.4-mini (Global Standard) | Answers from search results, citations, follow-ups, function tools for returns |
 | SDK | `azure-ai-projects`, `azure-identity`, `azure-storage-blob` | Create and call the agent, sign in, upload |
 | UI | Streamlit | Chat interface |
 | Quality | Foundry Evaluations | Groundedness, relevance, response completeness |
-| Tests | pytest, GitHub Actions | Answer cleaning, search output formatting and language detection on every push (no Azure needed) |
+| Tests | pytest, GitHub Actions | Return rules, tool loop with a fake Foundry client, answer cleaning and language detection on every push (no Azure needed) |
 
 ## Evaluation
 
@@ -134,6 +184,12 @@ individual answers. Key findings:
 - **Some fixes belong in the data.** An accessory recommendation that two prompt changes could not fix was solved
   by one line in the product document.
 - **Relevance penalizes correct refusals,** because the relevance judge does not see the documents.
+
+### Tool checks
+
+The Foundry evaluators rate answer text, so the tool use is checked by code: 9 cases (allowed, expired and excluded
+returns, missing order number or reason, a partly returnable order and a prompt injection) define which tools must
+or must not be called and which return may be proposed. **Result: 9/9 passed, and nothing was saved without confirmation.**
 
 Full write-up: [evaluation/RESULTS.md](evaluation/RESULTS.md)
 
@@ -195,7 +251,7 @@ In the Foundry project, add a connection to your AI Search service and put its n
 python src/create_agent.py
 ```
 
-Each run creates a new version of the same agent.
+Each run creates a new version of the same agent, with the search tool and the two return tools.
 
 ### 6. Run
 
@@ -212,6 +268,7 @@ pytest                                   # unit tests, no Azure calls
 python evaluation/run_questions.py              # ask all 24 test questions
 python evaluation/run_questions.py --ids 7 10   # only selected questions (cheap)
 python evaluation/evaluate.py                   # score the latest answers with Foundry Evaluations
+python evaluation/run_tool_checks.py            # check the tool use (never confirms a return)
 ```
 
 Results are written to `evaluation/results/`.
@@ -219,18 +276,25 @@ Results are written to `evaluation/results/`.
 ## Project structure
 
 ```
-├── data/documents/          fictional shop documents (returns, shipping, warranty, payment, products)
+├── data/
+│   ├── documents/           fictional shop documents (returns, shipping, warranty, payment, products)
+│   └── orders.json          fictional orders for the return tools (not indexed)
 ├── src/
 │   ├── upload_documents.py  uploads the documents to Blob Storage
-│   ├── create_agent.py      agent instructions and definition (search tool, reasoning effort)
-│   ├── ask_agent.py         calls the agent, cleans the answer, extracts sources and search context
-│   └── app.py               Streamlit chat UI
+│   ├── create_agent.py      agent instructions and definition (search tool, return tools, reasoning effort)
+│   ├── ask_agent.py         calls the agent, runs the tool loop, cleans the answer, extracts sources
+│   ├── returns.py           return rules: deadlines, excluded items, cost; saves returns to data/returns.json
+│   ├── app.py               Streamlit chat UI with the confirmation card
+│   └── style.css            chat design (bubbles, chips, card)
 ├── evaluation/
 │   ├── test_questions.jsonl 24 test questions with expected answers
 │   ├── run_questions.py     asks the test questions and saves the answers
 │   ├── evaluate.py          scores the answers with Foundry Evaluations
+│   ├── tool_cases.jsonl     9 test cases for the tool use
+│   ├── run_tool_checks.py   checks the tool use by code
 │   ├── RESULTS.md           evaluation write-up
 │   └── results/             answers and scores of every run
+├── docs/screenshots/        images for this README
 ├── tests/                   pytest unit tests (run by .github/workflows/tests.yml)
 ├── .streamlit/config.toml   UI theme
 └── .env.example             configuration template
@@ -250,7 +314,10 @@ Results are written to `evaluation/results/`.
 - **Small knowledge base:** 5 documents, 10 chunks. With a real shop catalog, retrieval quality would matter much more.
 - **Multi-document questions:** the agent writes its own search query, so a needed document is sometimes not retrieved.
 - **Evaluation:** one run per configuration and the same model as agent and judge, see [RESULTS.md](evaluation/RESULTS.md#limitations-and-next-steps).
-- **Next:** give the agent tools (e.g. creating a return request) with human approval before any action is executed.
+- **Returns are a demo:** there is no identity check (anyone who knows an order number can create a return),
+  returns are saved to a local JSON file instead of a database, the confirmation card is German only, and only one
+  return can be confirmed at a time.
+- **Next:** an order status tool, and approval by an employee for exceptions (e.g. a return shortly after the deadline).
 
 ## License
 
