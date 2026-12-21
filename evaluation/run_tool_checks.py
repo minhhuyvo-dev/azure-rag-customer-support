@@ -8,8 +8,8 @@ ohne KI-Richter, also eindeutig und günstig.
 Sicherheit: Das Skript bestätigt nie eine Rückgabe. create_return wird höchstens vorgeschlagen,
 data/returns.json bleibt unverändert (wird am Ende geprüft).
 
-Hinweis: Der Agent rechnet mit dem echten heutigen Datum. Die Fälle "erlaubt" passen bis
-zum 02.12.2026 (Ende der 30-Tage-Frist von WW-10234).
+Die Lieferdaten in data/orders.json sind relativ zu heute ("vor 10 Tagen geliefert"),
+deshalb liefern die Fälle an jedem Tag dasselbe erwartete Ergebnis.
 
 Start im Projektordner:
     python evaluation/run_tool_checks.py           # alle Fälle (ca. 5 ct)

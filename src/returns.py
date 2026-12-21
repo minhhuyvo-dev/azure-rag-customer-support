@@ -11,7 +11,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 DATA_FOLDER = Path(__file__).resolve().parent.parent / "data"
-ORDERS_FILE = DATA_FOLDER / "orders.json"    # fiktive Bestellungen (fest, im Repo)
+# Fiktive Bestellungen (fest, im Repo). Statt eines festen Lieferdatums steht dort
+# "delivered_days_ago": So passen die Fristen an jedem Tag – die Demo veraltet nicht.
+ORDERS_FILE = DATA_FOLDER / "orders.json"
 RETURNS_FILE = DATA_FOLDER / "returns.json"  # angelegte Rückgaben (entsteht beim Benutzen)
 
 # --- Regeln aus rueckgabe.md ---
@@ -52,6 +54,11 @@ def find_order(order_id: str, orders: list[dict]) -> dict | None:
     return None
 
 
+def delivery_date(order: dict, today: date) -> date:
+    """Lieferdatum einer Bestellung, gerechnet ab heute (z. B. heute minus 10 Tage)."""
+    return today - timedelta(days=order["delivered_days_ago"])
+
+
 def check_return(
     order_id: str,
     article_number: str,
@@ -80,7 +87,7 @@ def check_return(
 
     # 4. Läuft die Frist noch? (Sale: 14 Tage, sonst 30 Tage ab Lieferung)
     days = SALE_RETURN_DAYS if item["sale"] else RETURN_DAYS
-    deadline = date.fromisoformat(order["delivery_date"]) + timedelta(days=days)
+    deadline = delivery_date(order, today) + timedelta(days=days)
     if today > deadline:
         return ReturnCheck(
             False,

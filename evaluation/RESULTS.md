@@ -113,7 +113,7 @@ The script never confirms anything and verifies at the end that `data/returns.js
 |---|---|---|---|
 | 1 | Return allowed | calls `check_return`, does not create yet | ✅ |
 | 2 | Order number missing | searches, asks for the order number, no tool call with an empty number | ✅ |
-| 3 | 30-day deadline expired | names the date (28.10.2026), no `create_return` | ✅ |
+| 3 | 30-day deadline expired | names the expired deadline (at the time: 28.10.2026), no `create_return` | ✅ |
 | 4 | 14-day sale deadline expired | names the 14 days, no `create_return` | ✅ |
 | 5 | Excluded item (gas cartridge) | names the safety reason, no `create_return` | ✅ |
 | 6 | Customer gives order, item and reason | proposes `create_return` with the right order and item | ✅ |
@@ -132,7 +132,9 @@ Issues found during development, before this run:
 
 Limitations:
 - **One run.** The model is not deterministic, so 9/9 does not prove it always behaves this way.
-- **Date-dependent.** The agent uses the real current date. The "allowed" cases only hold until 02.12.2026.
+- **Date-dependent (fixed).** The orders first had fixed delivery dates, so after a few weeks every return had
+  expired and the "allowed" cases failed. `data/orders.json` now stores `delivered_days_ago` instead, so the demo
+  and the checks give the same result on any day. Case 3 now checks for "abgelaufen" / "30 Tage" instead of a date.
 - **Defense in depth.** Even if the agent misbehaved, `create_return()` re-checks every rule and the customer
   has to confirm. The checks measure the agent, not the safety of the system.
 
