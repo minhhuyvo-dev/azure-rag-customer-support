@@ -3,7 +3,7 @@
     "order_id": "WW-10234",
     "customer_name": "Lena Hoffmann",
     "country": "DE",
-    "delivery_date": "2026-11-02",
+    "delivered_days_ago": 10,
     "items": [
       {
         "article_number": "WW-BE-210",
@@ -17,7 +17,7 @@
     "order_id": "WW-10198",
     "customer_name": "Jonas Becker",
     "country": "DE",
-    "delivery_date": "2026-09-28",
+    "delivered_days_ago": 45,
     "items": [
       {
         "article_number": "WW-ZE-101",
@@ -31,7 +31,7 @@
     "order_id": "WW-10211",
     "customer_name": "Sophie Wagner",
     "country": "DE",
-    "delivery_date": "2026-10-23",
+    "delivered_days_ago": 20,
     "items": [
       {
         "article_number": "WW-SC-005",
@@ -45,7 +45,7 @@
     "order_id": "WW-10227",
     "customer_name": "Tim Schulz",
     "country": "DE",
-    "delivery_date": "2026-11-05",
+    "delivered_days_ago": 7,
     "items": [
       {
         "article_number": "WW-KO-010",
@@ -65,7 +65,7 @@
     "order_id": "WW-10230",
     "customer_name": "Anna Gruber",
     "country": "AT",
-    "delivery_date": "2026-11-06",
+    "delivered_days_ago": 6,
     "items": [
       {
         "article_number": "WW-RU-022",
@@ -79,7 +79,7 @@
     "order_id": "WW-10241",
     "customer_name": "Luca Meier",
     "country": "CH",
-    "delivery_date": "2026-11-08",
+    "delivered_days_ago": 4,
     "items": [
       {
         "article_number": "WW-LI-400",

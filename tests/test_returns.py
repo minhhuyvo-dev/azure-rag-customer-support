@@ -1,12 +1,13 @@
 """Tests für die Rückgaberegeln in returns.py – laufen ohne Azure, kosten also nichts.
 
-Alle Tests nutzen den festen Stichtag 12.11.2026, damit die Fristen in
-data/orders.json immer gleich ausgewertet werden – egal, wann die Tests laufen.
+data/orders.json speichert kein festes Lieferdatum, sondern "vor X Tagen geliefert".
+Die Tests übergeben trotzdem einen festen Stichtag (12.11.2026), damit auch die Datumsangaben
+in den Meldungen immer gleich sind – egal, wann die Tests laufen.
 """
 
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -69,10 +70,25 @@ def test_kleinschreibung_und_leerzeichen_sind_egal():
     assert check_return(" ww-10234 ", "ww-be-210", TODAY).allowed
 
 
-def test_letzter_tag_der_frist_zaehlt_noch():
-    # Lieferung 02.11. + 30 Tage = 02.12. – an diesem Tag geht es noch, einen Tag später nicht mehr
-    assert check_return("WW-10234", "WW-BE-210", date(2026, 12, 2)).allowed
-    assert not check_return("WW-10234", "WW-BE-210", date(2026, 12, 3)).allowed
+def test_letzter_tag_der_frist_zaehlt_noch(tmp_path):
+    # Vor 30 Tagen geliefert: heute ist der letzte Tag, es geht noch. Vor 31 Tagen: zu spät.
+    orders_file = tmp_path / "orders.json"
+    orders_file.write_text(json.dumps([
+        {"order_id": "WW-1", "country": "DE", "delivered_days_ago": 30,
+         "items": [{"article_number": "WW-BE-210", "name": "Jacke", "price": 159.0, "sale": False}]},
+        {"order_id": "WW-2", "country": "DE", "delivered_days_ago": 31,
+         "items": [{"article_number": "WW-BE-210", "name": "Jacke", "price": 159.0, "sale": False}]},
+    ]), encoding="utf-8")
+    assert check_return("WW-1", "WW-BE-210", TODAY, orders_file).allowed
+    assert not check_return("WW-2", "WW-BE-210", TODAY, orders_file).allowed
+
+
+def test_demo_daten_veralten_nicht():
+    # Früher stand ein festes Lieferdatum in orders.json, und nach einigen Wochen war jede Rückgabe
+    # abgelaufen. Jetzt gilt an jedem Tag dasselbe Ergebnis – auch heute und in einem Jahr.
+    for today in (date.today(), date.today() + timedelta(days=365)):
+        assert check_return("WW-10234", "WW-BE-210", today).allowed
+        assert not check_return("WW-10198", "WW-ZE-101", today).allowed
 
 
 # --- check_order: alle Artikel einer Bestellung (Tool für den Agenten) ---
