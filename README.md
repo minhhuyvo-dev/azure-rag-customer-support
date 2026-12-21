@@ -4,7 +4,7 @@
 [![evaluation](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml)
 
 A customer support assistant for **Wildniswerk**, a fictional outdoor online shop. It answers questions about
-returns, shipping, warranty, payment and products **only from the shop's own documents**, cites its sources
+returns, shipping, warranty, payment, contact and products **only from the shop's own documents**, cites its sources
 and says so when something is not in the documents instead of guessing. It can also **check and create returns**
 for (fictional) orders, but only after the customer confirms on a confirmation card.
 
@@ -315,7 +315,7 @@ Results are written to `evaluation/results/`.
 
 ```
 ├── data/
-│   ├── documents/           fictional shop documents (returns, shipping, warranty, payment, products)
+│   ├── documents/           fictional shop documents (returns, shipping, warranty, payment, contact, products)
 │   └── orders.json          fictional orders for the return tools (not indexed)
 ├── src/
 │   ├── upload_documents.py  uploads the documents to Blob Storage
@@ -352,7 +352,7 @@ Results are written to `evaluation/results/`.
 
 ## Limitations and outlook
 
-- **Small knowledge base:** 5 documents, 10 chunks. With a real shop catalog, retrieval quality would matter much more.
+- **Small knowledge base:** 6 short documents. With a real shop catalog, retrieval quality would matter much more.
 - **Multi-document questions:** the agent writes its own search query, so a needed document is sometimes not retrieved.
 - **Evaluation:** one run per configuration and the same model as agent and judge, see [RESULTS.md](evaluation/RESULTS.md#limitations-and-next-steps).
 - **Returns are a demo:** there is no identity check (anyone who knows an order number can create a return),
