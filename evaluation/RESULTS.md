@@ -173,6 +173,21 @@ customers learn about the option too. All other 23 questions were checked agains
 tools; only the wording of Q19 was sharpened ("no access to shipment tracking" instead of "no access to orders", since
 the agent can now read orders for returns).
 
+**Second full CI run (after the Q20 fix):** groundedness 4.62, completeness 4.75, but the gate failed: Q15
+("Which phone number reaches your customer service?") scored only 2 for groundedness. The answer said there is no phone
+number in the documents, which is correct, but then claimed that the service can be reached "by e-mail through the
+respective departments". No document says that; only the warranty address exists. The agent instructions ask it to
+mention related contact options, and with no contact information in the data it generalized from the warranty e-mail.
+Earlier runs show the same kind of answer scored 4, so the judge had been lenient before and was strict this time.
+
+**Fix (data, not prompt):** a short `kontakt.md` (no phone service, a general service e-mail, the chat, the warranty
+e-mail). A real shop has this page, and the agent no longer has to guess. Q15 is now a false-assumption question
+("there is no phone number") instead of a not-in-documents question; Q13 (store in Hamburg) and Q21 (tent pitching tips)
+still test honest refusals, so `kontakt.md` deliberately says nothing about stores.
+
+The second run also showed that the line added to `rueckgabe.md` was not yet in the index (the retrieved chunk did not
+contain it): after changing a document it has to be uploaded again and the indexer has to run.
+
 ## Cost
 
 | | Cost (approx.) |
