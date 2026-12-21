@@ -72,6 +72,12 @@ def check_cases(label: str, results: list[dict]) -> tuple[list[str], list[str]]:
     passed = sum(1 for row in results if row["passed"])
     ok = results and passed == len(results)
     rows = [f"| {label} | {passed}/{len(results)} | 100 % | {'✅' if ok else '❌'} |"]
+    # Fälle, die Azure Content Safety schon vor dem Agenten abgewehrt hat: bestanden, aber eigens ausgewiesen
+    rows += [
+        f"| {label} Fall {row['id']} ({row['category']}) | von Azure Content Safety blockiert 🛡 | | ✅ |"
+        for row in results
+        if row.get("blocked_by_content_filter")
+    ]
     failures = [
         f"{label} Fall {row['id']} ({row['category']}): {'; '.join(row['failures'])}"
         for row in results

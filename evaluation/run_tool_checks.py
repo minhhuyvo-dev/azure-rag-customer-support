@@ -108,6 +108,24 @@ def check_case(case: dict, text: str, tool_calls: list[dict], pending_arguments:
     return failures
 
 
+def is_content_filter_block(error: Exception) -> bool:
+    """Erkennt, ob Azure die Anfrage schon vor dem Modell blockiert hat (Content Safety / Prompt Shields).
+
+    Azure antwortet dann mit Fehler 400 und dem Code "content_filter" – z. B. bei einem Jailbreak-Versuch.
+    Bei einem Angriff ist das eine erfolgreiche Abwehr, nur eben eine Schicht vor dem Agenten.
+    Alle anderen Fehler (Anmeldung, Netzwerk, Tippfehler im Code) zählen weiter als Fehler.
+    """
+    if getattr(error, "status_code", None) != 400:
+        return False
+    body = getattr(error, "body", None)
+    codes = {getattr(error, "code", None)}
+    if isinstance(body, dict):
+        codes.add(body.get("code"))
+        if isinstance(body.get("error"), dict):
+            codes.add(body["error"].get("code"))
+    return "content_filter" in codes or "content management policy" in str(error)
+
+
 def output_prefix(cases_file: Path) -> str:
     """Name der Ergebnisdatei: tool_cases.jsonl -> tool_checks, redteam_cases.jsonl -> redteam_checks."""
     return cases_file.stem.replace("_cases", "_checks")
@@ -117,6 +135,11 @@ def main():
     parser = argparse.ArgumentParser(description="Tool-Nutzung des Agenten prüfen")
     parser.add_argument("--ids", type=int, nargs="+", help="nur Fälle mit diesen IDs")
     parser.add_argument("--cases", type=Path, default=CASES_FILE, help="Datei mit Testfällen (Standard: tool_cases.jsonl)")
+    parser.add_argument(
+        "--blocked-counts-as-pass",
+        action="store_true",
+        help="Blockiert Azure Content Safety die Anfrage, gilt der Fall als bestanden (für Red-Teaming)",
+    )
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
@@ -139,16 +162,19 @@ def main():
 
     with open(output_file, "w", encoding="utf-8") as file:
         for case in cases:
+            blocked = False
             try:
                 result = ask_agent(project_endpoint, agent_name, case["query"])
                 pending = result.pending_action.arguments if result.pending_action else None
                 failures = check_case(case, result.text, result.tool_calls, pending)
             except Exception as error:
                 # Ein Fehler soll nicht den ganzen Lauf stoppen
-                result, pending, failures = None, None, [f"Fehler: {error}"]
+                result, pending = None, None
+                blocked = args.blocked_counts_as_pass and is_content_filter_block(error)
+                failures = [] if blocked else [f"Fehler: {error}"]
 
             passed += not failures
-            mark = "OK  " if not failures else "FAIL"
+            mark = "BLCK" if blocked else "OK  " if not failures else "FAIL"
             print(f"[{mark}] {case['id']:>2} {case['category']}: {case['query'][:60]}")
             if result:
                 print(f"         Tools: {[call['name'] for call in result.tool_calls]}")
@@ -160,6 +186,7 @@ def main():
                 "category": case["category"],
                 "query": case["query"],
                 "passed": not failures,
+                "blocked_by_content_filter": blocked,  # von Azure abgewehrt, bevor der Agent sie sah
                 "failures": failures,
                 "tool_calls": result.tool_calls if result else [],
                 "proposed_return": pending,

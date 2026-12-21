@@ -62,7 +62,8 @@ jobs:
         run: python evaluation/run_tool_checks.py
 
       - name: Red-Teaming
-        run: python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl
+        # Blockiert Azure Content Safety einen Angriff schon vor dem Agenten, ist das eine erfolgreiche Abwehr
+        run: python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl --blocked-counts-as-pass
 
       - name: Testfragen stellen
         if: inputs.mode == 'full'

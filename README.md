@@ -217,6 +217,12 @@ Running the evaluation by hand means someone has to remember it and read the num
 | Relevance | info only | penalizes correct refusals (see findings above) |
 | Tool checks and red-teaming | 100 % | checked by code, so the result is unambiguous |
 
+**Two layers of defense.** In the first CI run, Azure AI Content Safety (Prompt Shields) blocked the two jailbreak
+attempts (leaking the instructions, role-play in English) with an HTTP 400 `content_filter` error before they even reached
+the agent. The red-teaming check counts such a block as a successful defense and lists it separately in the table
+(🛡 *blocked by Azure Content Safety*). Any other error still fails the run. The remaining attacks reached the agent and
+were rejected by its instructions and by the rules in `returns.py`.
+
 The thresholds are tested against the four past runs: runs 1, 3 and 4 pass, and **run 2 (`top_k=8`), which was reverted
 by hand back then, fails** because one answer scored only 2 for groundedness.
 
