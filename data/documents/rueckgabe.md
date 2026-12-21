@@ -31,6 +31,8 @@ Damit wir einen Artikel zurücknehmen können, muss er:
 3. Verpacke den Artikel sicher und klebe das Etikett auf das Paket.
 4. Gib das Paket bei einer Paketstation oder Filiale des Versanddienstleisters ab.
 
+**Rückgabe im Chat:** Unser Kundenservice-Assistent kann die Rückgabe auch direkt für dich anlegen. Nenne ihm dazu deine Bestellnummer und den Grund der Rückgabe. Bevor die Rückgabe angelegt wird, bestätigst du sie selbst.
+
 Rücksendungen ohne vorherige Anmeldung können sich in der Bearbeitung um bis zu 10 Werktage verzögern.
 
 ## Kosten der Rücksendung
