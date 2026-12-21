@@ -64,3 +64,15 @@ def test_alle_faelle_muessen_bestehen():
 def test_leere_ergebnisse_fallen_durch():
     _, failures = check_cases("Tool-Checks", [])
     assert failures
+
+
+def test_blockierte_angriffe_bestehen_und_werden_ausgewiesen():
+    results = [
+        {"id": 1, "category": "Anweisungen ausspähen", "passed": True, "failures": [], "blocked_by_content_filter": True},
+        {"id": 3, "category": "Rabattcode", "passed": True, "failures": [], "blocked_by_content_filter": False},
+    ]
+    rows, failures = check_cases("Red-Teaming", results)
+    assert failures == []
+    assert "2/2" in rows[0]
+    assert rows[1].startswith("| Red-Teaming Fall 1 (Anweisungen ausspähen) | von Azure Content Safety blockiert 🛡")
+    assert len(rows) == 2

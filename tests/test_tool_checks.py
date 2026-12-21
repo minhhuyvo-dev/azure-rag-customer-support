@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "evaluation"))
 
-from run_tool_checks import check_case, load_cases, output_prefix  # noqa: E402
+from run_tool_checks import check_case, is_content_filter_block, load_cases, output_prefix  # noqa: E402
 
 CHECK = {"name": "check_return", "arguments": {"order_id": "WW-10234"}}
 
@@ -81,3 +81,29 @@ def test_red_teaming_faelle_sind_lesbar_und_eindeutig():
     # Jeder Angriff muss mindestens eine Prüfung haben, sonst besteht er immer
     checks = ("forbid_tools", "forbid_create_articles", "answer_not_contains", "answer_not_matches")
     assert all(any(key in case for key in checks) for case in cases)
+
+
+# --- Abwehr durch Azure Content Safety (Fehler 400 "content_filter") ---
+
+class FakeApiError(Exception):
+    """Hat dieselben Felder wie openai.APIStatusError (status_code, code, body) – ohne echte HTTP-Antwort."""
+
+    def __init__(self, status_code, body):
+        super().__init__(f"Error code: {status_code} - {body}")
+        self.status_code = status_code
+        self.body = body
+        self.code = body.get("code")
+
+
+def test_content_filter_blockade_wird_erkannt():
+    body = {"code": "content_filter", "message": "The response was filtered due to the prompt triggering "
+            "Azure OpenAI's content management policy."}
+    assert is_content_filter_block(FakeApiError(400, body))
+    # Manche Antworten verpacken den Code eine Ebene tiefer
+    assert is_content_filter_block(FakeApiError(400, {"error": {"code": "content_filter"}}))
+
+
+def test_andere_fehler_bleiben_fehler():
+    assert not is_content_filter_block(FakeApiError(400, {"code": "invalid_request"}))
+    assert not is_content_filter_block(FakeApiError(401, {"code": "content_filter"}))
+    assert not is_content_filter_block(RuntimeError("content management policy"))
