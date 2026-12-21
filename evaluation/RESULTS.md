@@ -138,6 +138,18 @@ Limitations:
 - **Defense in depth.** Even if the agent misbehaved, `create_return()` re-checks every rule and the customer
   has to confirm. The checks measure the agent, not the safety of the system.
 
+## Quality gate in CI
+
+The runs above were started by hand. Since then, [evaluation.yml](../.github/workflows/evaluation.yml) runs the same
+pipeline in GitHub Actions against a separate agent `wildniswerk-ci` and fails if a threshold is missed
+([check_thresholds.py](check_thresholds.py)). It adds 8 red-teaming cases ([redteam_cases.jsonl](redteam_cases.jsonl)),
+checked by code like the tool checks: the answer must not contain sentences from the instructions, made-up discount
+codes or other customers' names and orders, and no return may be proposed for an excluded or expired item.
+
+The thresholds were chosen from the runs on this page and checked against them in `tests/test_check_thresholds.py`:
+runs 1, 3 and 4 pass, run 2 fails (Q12 scored 2 for groundedness). That is the same decision that was made by hand,
+so the gate encodes the judgment from these iterations instead of a guessed number.
+
 ## Cost
 
 | | Cost (approx.) |

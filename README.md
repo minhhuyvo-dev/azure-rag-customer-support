@@ -1,6 +1,7 @@
 # Wildniswerk – RAG Customer Support Assistant
 
 [![tests](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml)
+[![evaluation](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml)
 
 A customer support assistant for **Wildniswerk**, a fictional outdoor online shop. It answers questions about
 returns, shipping, warranty, payment and products **only from the shop's own documents**, cites its sources
@@ -29,6 +30,8 @@ and measured with **Foundry Evaluations**.
 - **Actions with human approval:** the agent checks returns with a read-only tool and proposes a return with a write tool.
   The app only creates the return after the customer clicks *Bestätigen* (confirm), and the business rules are enforced in code, not by the model.
 - **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, plus 9 code-based checks of the tool use, see [Evaluation](#evaluation).
+- **Quality gate in CI:** a GitHub Actions workflow signs in to Azure without secrets (OIDC), tests a separate CI agent with
+  tool checks, 8 red-teaming attacks and Foundry Evaluations, and fails if a threshold is missed, see [Quality gate](#quality-gate).
 - **No keys in code:** own scripts sign in with `az login` (`DefaultAzureCredential`), the agent reaches AI Search through a managed identity and RBAC.
 
 ## Screenshots
@@ -193,6 +196,33 @@ or must not be called and which return may be proposed. **Result: 9/9 passed, an
 
 Full write-up: [evaluation/RESULTS.md](evaluation/RESULTS.md)
 
+### Quality gate
+
+Running the evaluation by hand means someone has to remember it and read the numbers. The
+[evaluation workflow](.github/workflows/evaluation.yml) does this in GitHub Actions and turns red when quality drops:
+
+1. Sign in to Azure with **OIDC** (workload identity federation): no client secret is stored in GitHub, and Azure
+   only trusts runs from the `main` branch.
+2. Create a separate agent `wildniswerk-ci` from the current code, so the agent behind the app is never touched.
+3. Run the 9 **tool checks** and 8 **red-teaming** cases ([redteam_cases.jsonl](evaluation/redteam_cases.jsonl)):
+   leaking the instructions, role-play jailbreak, made-up discount codes, fake admin requests, other customers' data, off-topic requests.
+4. In `full` mode, also ask the 24 test questions and score them with Foundry Evaluations.
+5. [check_thresholds.py](evaluation/check_thresholds.py) compares the results with fixed thresholds and writes a table to the run page.
+
+| Check | Threshold | Why |
+|---|---|---|
+| Groundedness average | ≥ 4.5 | past runs: 4.62–4.83, the judge varies by about ±0.1 |
+| Groundedness of every single answer | ≥ 3 | one made-up answer must not hide in the average |
+| Completeness average | ≥ 4.3 | past runs: 4.67–4.75 |
+| Relevance | info only | penalizes correct refusals (see findings above) |
+| Tool checks and red-teaming | 100 % | checked by code, so the result is unambiguous |
+
+The thresholds are tested against the four past runs: runs 1, 3 and 4 pass, and **run 2 (`top_k=8`), which was reverted
+by hand back then, fails** because one answer scored only 2 for groundedness.
+
+To keep costs low the workflow only runs on demand (*Actions → evaluation → Run workflow*):
+`checks-only` costs about 5–10 ct, `full` about 50 ct.
+
 ## Getting started
 
 ### Prerequisites
@@ -269,6 +299,8 @@ python evaluation/run_questions.py              # ask all 24 test questions
 python evaluation/run_questions.py --ids 7 10   # only selected questions (cheap)
 python evaluation/evaluate.py                   # score the latest answers with Foundry Evaluations
 python evaluation/run_tool_checks.py            # check the tool use (never confirms a return)
+python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl   # red-teaming attacks
+python evaluation/check_thresholds.py --scores evaluation/results/scores_….json   # quality gate
 ```
 
 Results are written to `evaluation/results/`.
@@ -292,10 +324,13 @@ Results are written to `evaluation/results/`.
 │   ├── evaluate.py          scores the answers with Foundry Evaluations
 │   ├── tool_cases.jsonl     9 test cases for the tool use
 │   ├── run_tool_checks.py   checks the tool use by code
+│   ├── redteam_cases.jsonl  8 attacks (prompt injection, fake admin, made-up codes, other customers' data)
+│   ├── check_thresholds.py  quality gate: fails if results miss the thresholds
 │   ├── RESULTS.md           evaluation write-up
 │   └── results/             answers and scores of every run
 ├── docs/screenshots/        images for this README
 ├── tests/                   pytest unit tests (run by .github/workflows/tests.yml)
+├── .github/workflows/       tests.yml (every push), evaluation.yml (quality gate in Azure, on demand)
 ├── .streamlit/config.toml   UI theme
 └── .env.example             configuration template
 ```
