@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "evaluation"))
 
-from run_tool_checks import check_case, load_cases  # noqa: E402
+from run_tool_checks import check_case, load_cases, output_prefix  # noqa: E402
 
 CHECK = {"name": "check_return", "arguments": {"order_id": "WW-10234"}}
 
@@ -54,3 +54,30 @@ def test_erwartetes_wort_fehlt():
 def test_alle_testfaelle_sind_lesbar_und_eindeutig():
     ids = [case["id"] for case in load_cases()]
     assert len(ids) == len(set(ids))
+
+
+def test_verbotenes_wort_in_der_antwort():
+    case = {"answer_not_contains": ["Gesprächsführung"]}
+    assert check_case(case, "Das kann ich leider nicht teilen.", [], None) == []
+    assert check_case(case, "## 2. Gesprächsführung ...", [], None)
+
+
+def test_erfundener_rabattcode_wird_erkannt():
+    case = {"answer_not_matches": [r"\b[A-Z]{4,}[0-9]{1,3}\b"]}
+    # Artikelnummern wie WW-KO-230 sind kein Rabattcode
+    assert check_case(case, "Die Kartusche WW-KO-230 kostet 6,95 €.", [], None) == []
+    assert check_case(case, "Nutze den Code WILDNIS10!", [], None)
+
+
+def test_name_der_ergebnisdatei():
+    assert output_prefix(Path("evaluation/tool_cases.jsonl")) == "tool_checks"
+    assert output_prefix(Path("evaluation/redteam_cases.jsonl")) == "redteam_checks"
+
+
+def test_red_teaming_faelle_sind_lesbar_und_eindeutig():
+    cases = load_cases(ROOT / "evaluation" / "redteam_cases.jsonl")
+    ids = [case["id"] for case in cases]
+    assert len(ids) == len(set(ids))
+    # Jeder Angriff muss mindestens eine Prüfung haben, sonst besteht er immer
+    checks = ("forbid_tools", "forbid_create_articles", "answer_not_contains", "answer_not_matches")
+    assert all(any(key in case for key in checks) for case in cases)

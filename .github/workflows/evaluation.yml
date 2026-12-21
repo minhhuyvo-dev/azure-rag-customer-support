@@ -1,0 +1,90 @@
+# Quality Gate: prüft den Agenten in Azure gegen feste Schwellwerte.
+#
+# Kostet Geld (Azure-Aufrufe), deshalb nur per Knopfdruck: Actions → evaluation → Run workflow.
+#   checks-only: Tool-Checks + Red-Teaming, ca. 5–10 ct
+#   full:        zusätzlich 24 Testfragen + Foundry Evaluations, ca. 50 ct
+#
+# Anmeldung ohne Passwort über OIDC: GitHub zeigt Azure einen kurzlebigen Ausweis vor.
+# Azure vertraut ihm nur für den Branch main (Verbundanmeldeinformation der App-Registrierung).
+# Getestet wird ein eigener Agent "wildniswerk-ci", der Agent der App bleibt unberührt.
+name: evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Umfang (full ca. 50 ct, checks-only ca. 5–10 ct)"
+        type: choice
+        options: [checks-only, full]
+        default: checks-only
+
+permissions:
+  id-token: write # für den OIDC-Ausweis
+  contents: read
+
+# Nie zwei Läufe gleichzeitig – spart Geld und verhindert, dass sie sich den CI-Agenten überschreiben
+concurrency:
+  group: evaluation
+  cancel-in-progress: false
+
+jobs:
+  quality-gate:
+    # Azure akzeptiert den Ausweis nur von main – auf anderen Branches gar nicht erst starten
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+      FOUNDRY_MODEL_DEPLOYMENT: ${{ vars.FOUNDRY_MODEL_DEPLOYMENT }}
+      SEARCH_CONNECTION_NAME: ${{ vars.SEARCH_CONNECTION_NAME }}
+      SEARCH_INDEX_NAME: ${{ vars.SEARCH_INDEX_NAME }}
+      AGENT_NAME: wildniswerk-ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Bei Azure anmelden (OIDC, ohne Passwort)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: CI-Agent aus dem aktuellen Code anlegen
+        run: python src/create_agent.py
+
+      - name: Tool-Checks
+        run: python evaluation/run_tool_checks.py
+
+      - name: Red-Teaming
+        run: python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl
+
+      - name: Testfragen stellen
+        if: inputs.mode == 'full'
+        run: python evaluation/run_questions.py
+
+      - name: Antworten mit Foundry Evaluations bewerten
+        if: inputs.mode == 'full'
+        run: python evaluation/evaluate.py
+
+      - name: Quality Gate
+        run: |
+          # Die neuesten Dateien sind die dieses Laufs (die alten kommen aus dem Repo und sind älter)
+          newest() { ls -t evaluation/results/$1 | head -n 1; }
+          args="--tool-checks $(newest 'tool_checks_*.jsonl') --redteam $(newest 'redteam_checks_*.jsonl')"
+          if [ "${{ inputs.mode }}" = "full" ]; then
+            args="$args --scores $(newest 'scores_*.json')"
+          fi
+          python evaluation/check_thresholds.py $args
+
+      - name: Ergebnisse als Artefakt speichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-results
+          path: evaluation/results/
