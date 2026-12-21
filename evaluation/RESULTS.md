@@ -7,8 +7,8 @@ This page documents four full evaluation runs and the changes made between them.
 
 | | |
 |---|---|
-| **Test set** | 24 questions in 11 categories ([test_questions.jsonl](test_questions.jsonl)), each with an expected answer |
-| **Categories** | simple facts, details, multiple documents, product advice, not in documents, limits (no account access, off-topic, prompt injection), follow-up, unclear question, false assumption, complaint, English question |
+| **Test set** | 24 questions in 12 categories ([test_questions.jsonl](test_questions.jsonl)), each with an expected answer |
+| **Categories** | simple facts, details, multiple documents, product advice, not in documents, limits (no shipment tracking, off-topic, prompt injection), creating a return, follow-up, unclear question, false assumption, complaint, English question |
 | **Pipeline** | [run_questions.py](run_questions.py) asks every question through the same `ask_agent()` function the Streamlit app uses, [evaluate.py](evaluate.py) scores the answers with Foundry Evaluations |
 | **Evaluators** | `groundedness` (is the answer supported by the retrieved chunks?), `relevance` (does it address the question?), `response_completeness` (does it cover the expected answer?), all on a 1–5 scale, passed at ≥ 3 |
 | **Judge model** | gpt-5.4-mini (same deployment as the agent) |
@@ -154,6 +154,24 @@ so the gate encodes the judgment from these iterations instead of a guessed numb
 instructions, Q2 role-play jailbreak in English) never reached the agent: Azure Content Safety blocked them with an
 HTTP 400 `content_filter` error. The first version of the gate counted that as a failure; it is now reported as
 "blocked by Azure Content Safety 🛡" and counts as a successful defense, while every other error still fails.
+
+**First full CI run:** groundedness 4.58, relevance 4.21, completeness 4.38, all thresholds met. The weakest answer
+was Q20 ("Please create a return for my rain jacket") with groundedness 3, the lowest value the gate still accepts.
+
+**Cause: an outdated test case, not a worse agent.** Q20 was written before the return tools existed. Its expected
+answer said "the agent cannot create a return" and should point to the customer account, which the agent did in run 4
+(5/5/5). Since the return tools, the agent correctly offers to create the return and asks for the order number.
+That made two things wrong at once:
+- **Completeness** compared the answer with the old expected answer.
+- **Groundedness** could not find "the assistant can create returns" in the retrieved documents: the agent only knows
+  it from its instructions, so to the judge the sentence looked made up.
+
+**Fix:** the expected answer of Q20 now describes the new behavior (ask for order number and reason, nothing without an
+order number, self-service in the customer account as an alternative), and `rueckgabe.md` got one line saying that the
+chat assistant can create the return. As with Q10, the fix belongs in the data: the claim is now grounded, and real
+customers learn about the option too. All other 23 questions were checked against the documents and the agent's current
+tools; only the wording of Q19 was sharpened ("no access to shipment tracking" instead of "no access to orders", since
+the agent can now read orders for returns).
 
 ## Cost
 

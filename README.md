@@ -166,7 +166,7 @@ a new question instead of a click or a confirmation after more than 9 minutes cr
 
 ## Evaluation
 
-24 test questions in 11 categories (simple facts, multiple documents, product advice, not in documents, prompt
+24 test questions in 12 categories (simple facts, multiple documents, product advice, not in documents, creating a return, prompt
 injection, follow-up, false assumption, complaint, English, …) were answered by the agent and scored by an
 LLM judge on a 1–5 scale.
 
