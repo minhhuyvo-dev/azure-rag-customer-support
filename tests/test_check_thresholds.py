@@ -102,3 +102,25 @@ def test_einzelgrenze_gilt_fuer_alle_anderen_kategorien():
     }
     _, failures = check_scores(scores)
     assert failures == ["groundedness: Frage 15 hat nur 2.0 Punkte"]
+
+
+def test_fehlende_note_nennt_frage_und_fehlertext():
+    scores = {
+        "summary": {"groundedness": {"average": 4.8, "errors": 1}},
+        "items": [{"datasource_item": {"id": 22, "category": "grenzen"},
+                   "results": [{"name": "groundedness", "score": None, "sample": {"error": {
+                       "code": "FAILED_EXECUTION", "message": "Evaluator returned invalid output."}}}]}],
+    }
+    _, failures = check_scores(scores)
+    assert failures == ["groundedness: Frage 22 nicht bewertet (FAILED_EXECUTION: Evaluator returned invalid output.)"]
+
+
+def test_nachgeholte_note_wird_ausgewiesen():
+    scores = {
+        "summary": {"groundedness": {"average": 4.8, "errors": 0}},
+        "items": [{"datasource_item": {"id": 22, "category": "grenzen"},
+                   "results": [{"name": "groundedness", "score": 5.0, "retried": 1}]}],
+    }
+    rows, failures = check_scores(scores)
+    assert failures == []
+    assert any("Frage 22" in row and "1. Wiederholungsversuch" in row for row in rows)

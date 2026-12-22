@@ -40,6 +40,14 @@ MIN_SINGLE_GROUNDEDNESS = 3
 CLARIFICATION_CATEGORIES = {"rueckgabe_anlegen"}
 
 
+def error_text(result: dict) -> str:
+    """Fehlermeldung eines Evaluators, der keine Note geliefert hat (steht in result["sample"]["error"])."""
+    error = (result.get("sample") or {}).get("error")
+    if isinstance(error, dict):
+        return ": ".join(str(part) for part in (error.get("code"), error.get("message")) if part)
+    return str(error) if error else "kein Fehlertext"
+
+
 def check_scores(scores: dict) -> tuple[list[str], list[str]]:
     """Prüft die Foundry-Evaluation. Gibt (Tabellenzeilen, Fehler) zurück."""
     rows, failures = [], []
@@ -55,8 +63,19 @@ def check_scores(scores: dict) -> tuple[list[str], list[str]]:
         rows.append(f"| {name} (Ø) | {average} | ≥ {minimum} | {'✅' if ok else '❌'} |")
         if not ok:
             failures.append(f"{name}: Durchschnitt {average} liegt unter {minimum}")
-        if stats.get("errors"):
-            failures.append(f"{name}: {stats['errors']} Antworten konnten nicht bewertet werden")
+
+    # Ohne Note kein Urteil: Jede fehlende Note macht das Gate rot – mit Fragenummer und Fehlertext.
+    # Nachgeholte Noten (evaluate.py wiederholt fehlende automatisch) werden eigens ausgewiesen.
+    for item in scores["items"]:
+        question = item.get("datasource_item", {})
+        for result in item.get("results") or []:
+            if result.get("score") is None:
+                failures.append(f"{result.get('name')}: Frage {question.get('id')} nicht bewertet ({error_text(result)})")
+            elif result.get("retried"):
+                rows.append(
+                    f"| {result.get('name')} Frage {question.get('id')} | {result['score']} "
+                    f"| im {result['retried']}. Wiederholungsversuch nachbewertet | 🔁 |"
+                )
 
     # Schlechteste einzelne Antwort bei Groundedness – Rückfragen ausgenommen (siehe CLARIFICATION_CATEGORIES)
     weakest = []
