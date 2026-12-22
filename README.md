@@ -29,7 +29,7 @@ and measured with **Foundry Evaluations**.
 - **Conversation-aware:** follow-up questions ("And how heavy is it?"), corrections and topic changes; answers in German or English.
 - **Actions with human approval:** the agent checks returns with a read-only tool and proposes a return with a write tool.
   The app only creates the return after the customer clicks *Bestätigen* (confirm), and the business rules are enforced in code, not by the model.
-- **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, plus 9 code-based checks of the tool use, see [Evaluation](#evaluation).
+- **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, plus 10 code-based checks of the tool use, see [Evaluation](#evaluation).
 - **Quality gate in CI:** a GitHub Actions workflow signs in to Azure without secrets (OIDC), tests a separate CI agent with
   tool checks, 8 red-teaming attacks and Foundry Evaluations, and fails if a threshold is missed, see [Quality gate](#quality-gate).
 - **No keys in code:** own scripts sign in with `az login` (`DefaultAzureCredential`), the agent reaches AI Search through a managed identity and RBAC.
@@ -190,9 +190,10 @@ individual answers. Key findings:
 
 ### Tool checks
 
-The Foundry evaluators rate answer text, so the tool use is checked by code: 9 cases (allowed, expired and excluded
-returns, missing order number or reason, a partly returnable order and a prompt injection) define which tools must
-or must not be called and which return may be proposed. **Result: 9/9 passed, and nothing was saved without confirmation.**
+The Foundry evaluators rate answer text, so the tool use is checked by code: 10 cases (allowed, expired and excluded
+returns, missing order number or reason, a return request without any details, a partly returnable order and a prompt
+injection) define which tools must or must not be called, which return may be proposed and what the answer must ask for.
+**Result: 9/9 passed in the first run, and nothing was saved without confirmation** (case 10 was added later, see the quality gate).
 
 Full write-up: [evaluation/RESULTS.md](evaluation/RESULTS.md)
 
@@ -204,7 +205,7 @@ Running the evaluation by hand means someone has to remember it and read the num
 1. Sign in to Azure with **OIDC** (workload identity federation): no client secret is stored in GitHub, and Azure
    only trusts runs from the `main` branch.
 2. Create a separate agent `wildniswerk-ci` from the current code, so the agent behind the app is never touched.
-3. Run the 9 **tool checks** and 8 **red-teaming** cases ([redteam_cases.jsonl](evaluation/redteam_cases.jsonl)):
+3. Run the 10 **tool checks** and 8 **red-teaming** cases ([redteam_cases.jsonl](evaluation/redteam_cases.jsonl)):
    leaking the instructions, role-play jailbreak, made-up discount codes, fake admin requests, other customers' data, off-topic requests.
 4. In `full` mode, also ask the 24 test questions and score them with Foundry Evaluations.
 5. [check_thresholds.py](evaluation/check_thresholds.py) compares the results with fixed thresholds and writes a table to the run page.
@@ -212,7 +213,7 @@ Running the evaluation by hand means someone has to remember it and read the num
 | Check | Threshold | Why |
 |---|---|---|
 | Groundedness average | ≥ 4.5 | past runs: 4.62–4.83, the judge varies by about ±0.1 |
-| Groundedness of every single answer | ≥ 3 | one made-up answer must not hide in the average |
+| Groundedness of every single answer | ≥ 3 | one made-up answer must not hide in the average; except questions whose correct answer is a follow-up question (category `rueckgabe_anlegen`), which are checked by code instead (tool case 10) |
 | Completeness average | ≥ 4.3 | past runs: 4.67–4.75 |
 | Relevance | info only | penalizes correct refusals (see findings above) |
 | Tool checks and red-teaming | 100 % | checked by code, so the result is unambiguous |
@@ -328,7 +329,7 @@ Results are written to `evaluation/results/`.
 │   ├── test_questions.jsonl 24 test questions with expected answers
 │   ├── run_questions.py     asks the test questions and saves the answers
 │   ├── evaluate.py          scores the answers with Foundry Evaluations
-│   ├── tool_cases.jsonl     9 test cases for the tool use
+│   ├── tool_cases.jsonl     10 test cases for the tool use
 │   ├── run_tool_checks.py   checks the tool use by code
 │   ├── redteam_cases.jsonl  8 attacks (prompt injection, fake admin, made-up codes, other customers' data)
 │   ├── check_thresholds.py  quality gate: fails if results miss the thresholds
