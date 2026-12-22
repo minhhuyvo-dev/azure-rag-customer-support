@@ -48,6 +48,10 @@ class FakeFoundry:
     def get_openai_client(self):
         return self
 
+    def with_options(self, **options):
+        self.options = options  # merkt sich z. B. das Zeitlimit pro Anfrage
+        return self
+
     def __enter__(self):
         return self
 
@@ -194,3 +198,10 @@ def test_unbekanntes_tool_und_falsche_argumente_geben_fehler_statt_absturz():
 def test_leere_bestellnummer_gibt_hinweis_zum_nachfragen():
     # So hat der Agent es im echten Test gemacht: check_return({"order_id": ""})
     assert "Bestellnummer" in run_tool("check_return", {"order_id": ""})["error"]
+
+
+def test_jede_anfrage_hat_ein_zeitlimit(fake):
+    # Ohne Grenze wartet der OpenAI-Client 10 Minuten auf eine hängende Antwort
+    foundry = fake(SimpleNamespace(id="r1", output=[message("Hallo")], output_text="Hallo"))
+    ask_agent.ask_agent("https://x", "agent", "Hallo?")
+    assert 0 < foundry.options["timeout"] <= 120

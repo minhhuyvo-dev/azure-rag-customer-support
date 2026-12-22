@@ -32,6 +32,10 @@ LANGUAGE_HINT = (
 
 
 MAX_TOOL_ROUNDS = 5  # Schutz vor Endlosschleifen, falls der Agent immer wieder Tools aufruft
+# Höchstens so viele Sekunden auf eine Antwort warten. Ohne diese Grenze wartet der OpenAI-Client
+# 10 Minuten, bevor er aufgibt – eine einzige hängende Anfrage hat so schon einen CI-Lauf gesprengt.
+# Eine normale Antwort dauert wenige Sekunden; danach versucht es der Client bis zu 2× erneut.
+REQUEST_TIMEOUT_SECONDS = 90
 
 # Foundry verwirft einen Lauf mit offenem Tool-Aufruf nach 10 Minuten. Wir bleiben knapp darunter,
 # damit nach einer späten Bestätigung nicht erst gespeichert wird und dann der Azure-Aufruf scheitert.
@@ -147,7 +151,8 @@ def run_agent(
 
     with AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential()) as project:
         # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
-        with project.get_openai_client() as openai:
+        with project.get_openai_client() as client:
+            openai = client.with_options(timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
             for _ in range(MAX_TOOL_ROUNDS):
                 # Nur bei Folgefragen auf die vorherige Antwort verweisen
                 extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}

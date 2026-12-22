@@ -37,6 +37,9 @@ RESULTS_FOLDER = PROJECT_ROOT / "evaluation" / "results"
 # Wie oft eine fehlende Note nachgeholt wird. Klein halten: Jeder Versuch ist ein eigener Lauf
 # (wenige Cent, ein paar Minuten). Fehlt die Note danach immer noch, bleibt das Quality Gate rot.
 MAX_RETRIES = 2
+# Spätestens nach so vielen Minuten aufgeben, statt endlos auf Foundry zu warten.
+# Ein normaler Bewertungslauf dauert etwa 1–2 Minuten.
+MAX_WAIT_MINUTES = 15
 
 
 def build_testing_criteria(judge_model: str) -> list:
@@ -89,14 +92,21 @@ def load_rows(answers_file: Path) -> list[dict]:
     return [{key: row[key] for key in keep} for row in rows]
 
 
-def wait_for_run(openai_client, eval_id: str, run_id: str):
-    """Fragt alle 10 Sekunden nach, bis der Lauf fertig ist."""
+def wait_for_run(openai_client, eval_id: str, run_id: str, max_wait_minutes: float = MAX_WAIT_MINUTES,
+                 poll_seconds: float = 10, clock=time.monotonic, sleep=time.sleep):
+    """Fragt alle 10 Sekunden nach, bis der Lauf fertig ist – aber höchstens max_wait_minutes lang."""
+    deadline = clock() + max_wait_minutes * 60
     while True:
         run = openai_client.evals.runs.retrieve(run_id=run_id, eval_id=eval_id)
         if run.status in ("completed", "failed", "canceled"):
             return run
+        if clock() >= deadline:
+            raise SystemExit(
+                f"Foundry-Bewertung {run_id} ist nach {max_wait_minutes:g} Minuten noch nicht fertig "
+                f"(Status: {run.status}). Abbruch, damit der Lauf nicht endlos wartet."
+            )
         print(f"  Status: {run.status} …")
-        time.sleep(10)
+        sleep(poll_seconds)
 
 
 def question_id(item: dict):

@@ -32,7 +32,9 @@ jobs:
     # Azure akzeptiert den Ausweis nur von main – auf anderen Branches gar nicht erst starten
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Normal dauert ein full-Lauf 5–10 Minuten. Die Grenze fängt hängende Azure-Anfragen ab,
+    # ohne einen langsamen, aber gesunden Lauf abzuwürgen. Jeder Schritt hat zusätzlich eine eigene Grenze.
+    timeout-minutes: 60
     env:
       FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
       FOUNDRY_MODEL_DEPLOYMENT: ${{ vars.FOUNDRY_MODEL_DEPLOYMENT }}
@@ -59,19 +61,23 @@ jobs:
         run: python src/create_agent.py
 
       - name: Tool-Checks
+        timeout-minutes: 10
         run: python evaluation/run_tool_checks.py
 
       - name: Red-Teaming
+        timeout-minutes: 15
         # Blockiert Azure Content Safety einen Angriff schon vor dem Agenten, ist das eine erfolgreiche Abwehr
         # Jeder Angriff läuft 3×: Das Modell antwortet nicht immer gleich, ein seltener Fehler soll trotzdem auffallen.
         # Bestanden nur, wenn alle 3 Durchläufe bestehen – Wiederholen kann einen Fehler nie "wegwürfeln".
         run: python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl --blocked-counts-as-pass --repeat 3
 
       - name: Testfragen stellen
+        timeout-minutes: 15
         if: inputs.mode == 'full'
         run: python evaluation/run_questions.py
 
       - name: Antworten mit Foundry Evaluations bewerten
+        timeout-minutes: 15
         if: inputs.mode == 'full'
         run: python evaluation/evaluate.py
 
