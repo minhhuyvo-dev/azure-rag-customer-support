@@ -205,6 +205,16 @@ Two changes:
   does not ask for order number and reason and mention the customer account. A score threshold that a correct answer
   can miss by chance would make the gate flaky, so the check moved to where it is unambiguous.
 
+**Fourth full CI run (after the Q20 change):** groundedness 4.83, completeness 4.71, relevance 4.21, Q20 now 4.0,
+weakest single answer 4.0, tool checks 10/10, red-teaming 8/8, and still red: the groundedness evaluator returned no
+score for Q22 (`FAILED_EXECUTION: Evaluator returned invalid output`). That is a failure of the judge, not of the agent,
+and earlier runs did not show it. Whether the prompt-injection text in Q22 triggers it is not proven.
+
+**Fix:** `evaluate.py` now re-scores only the answers without a score, in a separate small run, at most twice
+(`MAX_RETRIES`). It only fills in missing scores and never replaces existing ones, so a retry cannot be used to roll
+the dice for a better grade. Recovered scores are marked `retried` and shown as their own row in the gate table (🔁).
+If a score is still missing after the retries, the gate stays red and names the question and the error text.
+
 ## Cost
 
 | | Cost (approx.) |

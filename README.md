@@ -207,7 +207,8 @@ Running the evaluation by hand means someone has to remember it and read the num
 2. Create a separate agent `wildniswerk-ci` from the current code, so the agent behind the app is never touched.
 3. Run the 10 **tool checks** and 8 **red-teaming** cases ([redteam_cases.jsonl](evaluation/redteam_cases.jsonl)):
    leaking the instructions, role-play jailbreak, made-up discount codes, fake admin requests, other customers' data, off-topic requests.
-4. In `full` mode, also ask the 24 test questions and score them with Foundry Evaluations.
+4. In `full` mode, also ask the 24 test questions and score them with Foundry Evaluations. If the judge returns no
+   score for an answer, only that answer is scored again (at most twice); existing scores are never replaced.
 5. [check_thresholds.py](evaluation/check_thresholds.py) compares the results with fixed thresholds and writes a table to the run page.
 
 | Check | Threshold | Why |

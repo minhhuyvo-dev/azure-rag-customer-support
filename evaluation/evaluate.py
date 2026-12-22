@@ -4,7 +4,10 @@ Ablauf:
 1. Antwortdatei aus run_questions.py einlesen (standardmäßig die neueste)
 2. Evaluation in Foundry anlegen: welche Felder es gibt und welche Evaluatoren bewerten
 3. Lauf starten – ein Richter-Modell bewertet jede Antwort mit 1–5 Punkten
-4. Auf das Ergebnis warten, Durchschnitte ausgeben und alles als JSON speichern
+4. Auf das Ergebnis warten. Hat der Richter für eine Antwort keine Note geliefert (z. B. "Evaluator
+   returned invalid output"), nur diese Antwort erneut bewerten lassen – höchstens MAX_RETRIES Mal.
+   Vorhandene Noten werden dabei nicht ersetzt.
+5. Durchschnitte ausgeben und alles als JSON speichern
 
 Start im Projektordner:
     python evaluation/evaluate.py                                   # neueste Antwortdatei
@@ -30,6 +33,10 @@ from openai.types.evals.create_eval_jsonl_run_data_source_param import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RESULTS_FOLDER = PROJECT_ROOT / "evaluation" / "results"
+
+# Wie oft eine fehlende Note nachgeholt wird. Klein halten: Jeder Versuch ist ein eigener Lauf
+# (wenige Cent, ein paar Minuten). Fehlt die Note danach immer noch, bleibt das Quality Gate rot.
+MAX_RETRIES = 2
 
 
 def build_testing_criteria(judge_model: str) -> list:
@@ -92,6 +99,69 @@ def wait_for_run(openai_client, eval_id: str, run_id: str):
         time.sleep(10)
 
 
+def question_id(item: dict):
+    """Fragenummer einer Ergebniszeile (steht in den mitgeschickten Daten)."""
+    return (item.get("datasource_item") or {}).get("id")
+
+
+def find_missing(output_items: list[dict]) -> dict:
+    """Welche Antworten haben bei welchem Evaluator keine Note? Ergebnis z. B. {22: ["groundedness"]}."""
+    missing = {}
+    for item in output_items:
+        for result in item.get("results") or []:
+            if result.get("score") is None:
+                missing.setdefault(question_id(item), []).append(result["name"])
+    return missing
+
+
+def merge_missing(output_items: list[dict], retry_items: list[dict], attempt: int) -> list[tuple]:
+    """Übernimmt aus dem Wiederholungslauf nur Noten, die vorher gefehlt haben.
+
+    Vorhandene Noten bleiben unverändert – sonst könnte man so lange wiederholen, bis eine Note gefällt.
+    Übernommene Ergebnisse bekommen "retried": <Versuch>, damit man es später sieht.
+    Gibt die nachgeholten Paare (Frage, Evaluator) zurück.
+    """
+    by_id = {question_id(item): item for item in output_items}
+    recovered = []
+    for retry_item in retry_items:
+        original = by_id.get(question_id(retry_item))
+        if original is None:
+            continue
+        for new in retry_item.get("results") or []:
+            if new.get("score") is None:
+                continue
+            for index, old in enumerate(original.get("results") or []):
+                if old.get("name") == new.get("name") and old.get("score") is None:
+                    original["results"][index] = {**new, "retried": attempt}
+                    recovered.append((question_id(original), new["name"]))
+    return recovered
+
+
+def run_evaluation(openai_client, eval_id: str, rows: list[dict], name: str) -> tuple:
+    """Startet einen Lauf mit den Zeilen (inline mitgeschickt) und gibt (Lauf, Ergebnisse je Antwort) zurück."""
+    # Die Daten schicken wir direkt mit, so bleiben in Foundry keine hochgeladenen Datasets zum Aufräumen zurück
+    run = openai_client.evals.runs.create(
+        eval_id=eval_id,
+        name=name,
+        data_source=CreateEvalJSONLRunDataSourceParam(
+            type="jsonl",
+            source=SourceFileContent(
+                type="file_content",
+                content=[SourceFileContentContent(item=row) for row in rows],
+            ),
+        ),
+    )
+    print(f"Lauf gestartet (ID {run.id}, {len(rows)} Antworten), das dauert einige Minuten.")
+
+    run = wait_for_run(openai_client, eval_id, run.id)
+    print(f"Status: {run.status}")
+    if run.status != "completed":
+        raise SystemExit(f"Lauf nicht erfolgreich: {run.model_dump().get('error')}")
+
+    items = [item.model_dump() for item in openai_client.evals.runs.output_items.list(run_id=run.id, eval_id=eval_id)]
+    return run, items
+
+
 def summarize(output_items: list[dict]) -> dict:
     """Berechnet je Evaluator den Durchschnitt (1–5) und wie viele Antworten bestanden haben."""
     summary = {}
@@ -148,31 +218,30 @@ def main():
                 testing_criteria=build_testing_criteria(judge_model),
             )
 
-            # 2. Lauf starten – die Daten schicken wir direkt mit (inline),
-            #    so bleiben in Foundry keine hochgeladenen Datasets zum Aufräumen zurück
-            run = openai_client.evals.runs.create(
-                eval_id=evaluation.id,
-                name=answers_file.stem,
-                data_source=CreateEvalJSONLRunDataSourceParam(
-                    type="jsonl",
-                    source=SourceFileContent(
-                        type="file_content",
-                        content=[SourceFileContentContent(item=row) for row in rows],
-                    ),
-                ),
-            )
-            print(f"Lauf gestartet (ID {run.id}), das dauert einige Minuten.")
+            # 2. Lauf starten und auf die Noten warten
+            run, output_items = run_evaluation(openai_client, evaluation.id, rows, answers_file.stem)
 
-            # 3. Warten und Ergebnisse je Antwort abholen
-            run = wait_for_run(openai_client, evaluation.id, run.id)
-            print(f"\nStatus: {run.status}")
-            if run.status != "completed":
-                raise SystemExit(f"Lauf nicht erfolgreich: {run.model_dump().get('error')}")
+            # 3. Fehlende Noten nachholen – nur für die betroffenen Antworten
+            for attempt in range(1, MAX_RETRIES + 1):
+                missing = find_missing(output_items)
+                if not missing:
+                    break
+                print(f"\nKeine Note für {missing} – Versuch {attempt}/{MAX_RETRIES}, nur diese Antworten neu bewerten.")
+                retry_rows = [row for row in rows if row["id"] in missing]
+                try:
+                    _, retry_items = run_evaluation(
+                        openai_client, evaluation.id, retry_rows, f"{answers_file.stem}_retry{attempt}"
+                    )
+                except SystemExit as error:
+                    # Scheitert die Wiederholung selbst, behalten wir die Noten des ersten Laufs
+                    print(f"Wiederholung gescheitert: {error}")
+                    break
+                recovered = merge_missing(output_items, retry_items, attempt)
+                print(f"Nachgeholt: {recovered or 'nichts'}")
 
-            output_items = [
-                item.model_dump()
-                for item in openai_client.evals.runs.output_items.list(run_id=run.id, eval_id=evaluation.id)
-            ]
+            still_missing = find_missing(output_items)
+            if still_missing:
+                print(f"\nAuch nach {MAX_RETRIES} Versuchen ohne Note: {still_missing} – das Quality Gate wird rot.")
 
     # 4. Zusammenfassen, ausgeben und speichern
     summary = summarize(output_items)
