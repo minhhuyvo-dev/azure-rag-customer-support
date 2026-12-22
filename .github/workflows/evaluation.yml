@@ -2,7 +2,7 @@
 #
 # Kostet Geld (Azure-Aufrufe), deshalb nur per Knopfdruck: Actions → evaluation → Run workflow.
 #   checks-only: Tool-Checks + Red-Teaming (jeder Angriff 3×), ca. 20 ct
-#   full:        zusätzlich 24 Testfragen + Foundry Evaluations, ca. 65 ct
+#   full:        zusätzlich 24 Testfragen + Foundry Evaluations (Groundedness 3× bewertet), ca. 85 ct
 #
 # Anmeldung ohne Passwort über OIDC: GitHub zeigt Azure einen kurzlebigen Ausweis vor.
 # Azure vertraut ihm nur für den Branch main (Verbundanmeldeinformation der App-Registrierung).
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Umfang (full ca. 65 ct, checks-only ca. 20 ct)"
+        description: "Umfang (full ca. 85 ct, checks-only ca. 20 ct)"
         type: choice
         options: [checks-only, full]
         default: checks-only
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     # Normal dauert ein full-Lauf 5–10 Minuten. Die Grenze fängt hängende Azure-Anfragen ab,
     # ohne einen langsamen, aber gesunden Lauf abzuwürgen. Jeder Schritt hat zusätzlich eine eigene Grenze.
-    timeout-minutes: 60
+    timeout-minutes: 70
     env:
       FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
       FOUNDRY_MODEL_DEPLOYMENT: ${{ vars.FOUNDRY_MODEL_DEPLOYMENT }}
@@ -77,7 +77,7 @@ jobs:
         run: python evaluation/run_questions.py
 
       - name: Antworten mit Foundry Evaluations bewerten
-        timeout-minutes: 15
+        timeout-minutes: 20
         if: inputs.mode == 'full'
         run: python evaluation/evaluate.py
 

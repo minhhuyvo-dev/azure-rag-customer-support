@@ -3,7 +3,9 @@
 Ablauf:
 1. Antwortdatei aus run_questions.py einlesen (standardmäßig die neueste)
 2. Evaluation in Foundry anlegen: welche Felder es gibt und welche Evaluatoren bewerten
-3. Lauf starten – ein Richter-Modell bewertet jede Antwort mit 1–5 Punkten
+3. Lauf starten – ein Richter-Modell bewertet jede Antwort mit 1–5 Punkten. Groundedness
+   (MEDIAN_METRICS) bewertet er bei JEDER Antwort JUDGE_ROUNDS-mal, es zählt der Median.
+   So kippt ein einzelner Ausrutscher des Richters (z. B. Frage 16 am 22.12.2026) das Ergebnis nicht.
 4. Auf das Ergebnis warten. Hat der Richter für eine Antwort keine Note geliefert (z. B. "Evaluator
    returned invalid output"), nur diese Antwort erneut bewerten lassen – höchstens MAX_RETRIES Mal.
    Vorhandene Noten werden dabei nicht ersetzt.
@@ -15,6 +17,7 @@ Start im Projektordner:
 """
 
 import argparse
+import copy
 import json
 import os
 import time
@@ -40,10 +43,21 @@ MAX_RETRIES = 2
 # Spätestens nach so vielen Minuten aufgeben, statt endlos auf Foundry zu warten.
 # Ein normaler Bewertungslauf dauert etwa 1–2 Minuten.
 MAX_WAIT_MINUTES = 15
+# Wie oft der Richter jede Antwort bewertet. Ungerade, damit der Median eine echte Note ist.
+# Gilt für alle Antworten gleich – nicht nur für schlechte Noten, sonst wäre es Schönwürfeln.
+JUDGE_ROUNDS = 3
+# Nur Groundedness bekommt mehrere Bewertungen: Dort reicht eine einzige Fehlnote unter 3, um das Gate rot
+# zu machen. Bei Completeness zählt nur der Durchschnitt, ein Ausreißer wiegt dort 1/24. Relevance ist nur Info.
+# So kostet der Median etwa 48 statt 144 zusätzliche Richter-Aufrufe.
+MEDIAN_METRICS = ("groundedness",)
 
 
-def build_testing_criteria(judge_model: str) -> list:
-    """Die drei Evaluatoren. data_mapping sagt jedem, welches Feld welche Eingabe ist."""
+def build_testing_criteria(judge_model: str, only: tuple | None = None) -> list:
+    """Die drei Evaluatoren (oder nur die in only). data_mapping sagt jedem, welches Feld welche Eingabe ist."""
+    return [criterion for criterion in _all_criteria(judge_model) if only is None or criterion["name"] in only]
+
+
+def _all_criteria(judge_model: str) -> list:
     judge = {"deployment_name": judge_model}  # das Modell, das als "Richter" bewertet
     return [
         # Groundedness: Ist die Antwort durch die Suchergebnisse gedeckt – nichts erfunden?
@@ -149,6 +163,11 @@ def merge_missing(output_items: list[dict], retry_items: list[dict], attempt: in
 
 def run_evaluation(openai_client, eval_id: str, rows: list[dict], name: str) -> tuple:
     """Startet einen Lauf mit den Zeilen (inline mitgeschickt) und gibt (Lauf, Ergebnisse je Antwort) zurück."""
+    return finish_run(openai_client, eval_id, start_run(openai_client, eval_id, rows, name))
+
+
+def start_run(openai_client, eval_id: str, rows: list[dict], name: str):
+    """Startet einen Lauf, ohne zu warten – so laufen mehrere Bewertungsrunden gleichzeitig."""
     # Die Daten schicken wir direkt mit, so bleiben in Foundry keine hochgeladenen Datasets zum Aufräumen zurück
     run = openai_client.evals.runs.create(
         eval_id=eval_id,
@@ -162,7 +181,11 @@ def run_evaluation(openai_client, eval_id: str, rows: list[dict], name: str) -> 
         ),
     )
     print(f"Lauf gestartet (ID {run.id}, {len(rows)} Antworten), das dauert einige Minuten.")
+    return run
 
+
+def finish_run(openai_client, eval_id: str, run) -> tuple:
+    """Wartet auf einen gestarteten Lauf und gibt (Lauf, Ergebnisse je Antwort) zurück."""
     run = wait_for_run(openai_client, eval_id, run.id)
     print(f"Status: {run.status}")
     if run.status != "completed":
@@ -170,6 +193,67 @@ def run_evaluation(openai_client, eval_id: str, rows: list[dict], name: str) -> 
 
     items = [item.model_dump() for item in openai_client.evals.runs.output_items.list(run_id=run.id, eval_id=eval_id)]
     return run, items
+
+
+def fill_missing(openai_client, eval_id: str, rows: list[dict], output_items: list[dict], name: str):
+    """Holt fehlende Noten nach – nur für die betroffenen Antworten, höchstens MAX_RETRIES Mal."""
+    for attempt in range(1, MAX_RETRIES + 1):
+        missing = find_missing(output_items)
+        if not missing:
+            return
+        print(f"\nKeine Note für {missing} – Versuch {attempt}/{MAX_RETRIES}, nur diese Antworten neu bewerten.")
+        retry_rows = [row for row in rows if row["id"] in missing]
+        try:
+            _, retry_items = run_evaluation(openai_client, eval_id, retry_rows, f"{name}_retry{attempt}")
+        except SystemExit as error:
+            # Scheitert die Wiederholung selbst, behalten wir die Noten, die wir schon haben
+            print(f"Wiederholung gescheitert: {error}")
+            return
+        recovered = merge_missing(output_items, retry_items, attempt)
+        print(f"Nachgeholt: {recovered or 'nichts'}")
+
+
+def _find_result(item: dict | None, name: str) -> dict | None:
+    for result in (item or {}).get("results") or []:
+        if result.get("name") == name:
+            return result
+    return None
+
+
+def combine_rounds(rounds: list[list[dict]], metrics: tuple = MEDIAN_METRICS) -> list[dict]:
+    """Fasst mehrere Bewertungsrunden zusammen: je Antwort und Metrik zählt der Median.
+
+    rounds[0] enthält alle Metriken, die weiteren Runden nur die aus metrics.
+    Übernommen wird das ganze Ergebnis der Runde mit der Median-Note (also auch deren Begründung),
+    ergänzt um "scores" mit allen Einzelnoten. Fehlt in einer Runde die Note (auch nach den
+    Wiederholungen), bleibt die Note leer – das Gate wird dann rot, wie bei einer fehlenden Note sonst.
+    """
+    base = copy.deepcopy(rounds[0])
+    others = [{question_id(item): item for item in items} for items in rounds[1:]]
+    for item in base:
+        qid = question_id(item)
+        for index, result in enumerate(item.get("results") or []):
+            name = result.get("name")
+            if name not in metrics:
+                continue
+            candidates = [result] + [_find_result(other.get(qid), name) for other in others]
+            scores = [candidate.get("score") if candidate else None for candidate in candidates]
+            if any(score is None for score in scores):
+                round_number = scores.index(None) + 1
+                failed = candidates[round_number - 1] or {
+                    "name": name,
+                    "sample": {"error": {"code": "MISSING", "message": f"keine Bewertung in Runde {round_number}"}},
+                }
+                item["results"][index] = {**failed, "score": None, "scores": scores}
+                continue
+            median = sorted(candidates, key=lambda candidate: candidate["score"])[len(candidates) // 2]
+            combined = {key: value for key, value in median.items() if key != "retried"}
+            combined["scores"] = scores
+            retried = max(candidate.get("retried") or 0 for candidate in candidates)
+            if retried:
+                combined["retried"] = retried
+            item["results"][index] = combined
+    return base
 
 
 def summarize(output_items: list[dict]) -> dict:
@@ -228,26 +312,31 @@ def main():
                 testing_criteria=build_testing_criteria(judge_model),
             )
 
-            # 2. Lauf starten und auf die Noten warten
-            run, output_items = run_evaluation(openai_client, evaluation.id, rows, answers_file.stem)
+            # Für die weiteren Runden: eine Evaluation nur mit den Metriken, die das Gate prüft
+            median_evaluation = openai_client.evals.create(
+                name="wildniswerk-rag-evaluation-median",
+                data_source_config=data_source_config,
+                testing_criteria=build_testing_criteria(judge_model, only=MEDIAN_METRICS),
+            )
 
-            # 3. Fehlende Noten nachholen – nur für die betroffenen Antworten
-            for attempt in range(1, MAX_RETRIES + 1):
-                missing = find_missing(output_items)
-                if not missing:
-                    break
-                print(f"\nKeine Note für {missing} – Versuch {attempt}/{MAX_RETRIES}, nur diese Antworten neu bewerten.")
-                retry_rows = [row for row in rows if row["id"] in missing]
-                try:
-                    _, retry_items = run_evaluation(
-                        openai_client, evaluation.id, retry_rows, f"{answers_file.stem}_retry{attempt}"
-                    )
-                except SystemExit as error:
-                    # Scheitert die Wiederholung selbst, behalten wir die Noten des ersten Laufs
-                    print(f"Wiederholung gescheitert: {error}")
-                    break
-                recovered = merge_missing(output_items, retry_items, attempt)
-                print(f"Nachgeholt: {recovered or 'nichts'}")
+            # 2. Alle Runden gleichzeitig starten, dann nacheinander abholen
+            started = [(evaluation.id, start_run(openai_client, evaluation.id, rows, answers_file.stem))]
+            for number in range(2, JUDGE_ROUNDS + 1):
+                name = f"{answers_file.stem}_round{number}"
+                started.append((median_evaluation.id, start_run(openai_client, median_evaluation.id, rows, name)))
+
+            rounds = []
+            for number, (eval_id, started_run) in enumerate(started, start=1):
+                print(f"\nRunde {number}/{JUDGE_ROUNDS}:")
+                finished_run, items = finish_run(openai_client, eval_id, started_run)
+                if number == 1:
+                    run = finished_run  # sein Bericht wird verlinkt
+                # 3. Fehlende Noten nachholen – nur für die betroffenen Antworten dieser Runde
+                fill_missing(openai_client, eval_id, rows, items, f"{answers_file.stem}_round{number}")
+                rounds.append(items)
+
+            output_items = combine_rounds(rounds)
+            print(f"\nJe Antwort zählt bei {', '.join(MEDIAN_METRICS)} der Median aus {JUDGE_ROUNDS} Bewertungen.")
 
             still_missing = find_missing(output_items)
             if still_missing:
