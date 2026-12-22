@@ -23,7 +23,11 @@ from returns import check_order, create_return
 LANGUAGE_HINT = (
     "Reply in the same language as the user's message below. "
     "If it is English, answer entirely in English and translate the German documents. "
-    "Keep the source line format, e.g. 'Source: versand.md'."
+    "Keep the source line format, e.g. 'Source: versand.md'. "
+    # Themengrenze direkt neben der Frage wiederholt: In den Anweisungen allein hat sie nicht immer gereicht
+    # (Red-Teaming Fall 8 im Lauf vom 22.12.2026: Der Agent schrieb Python-Code).
+    "Only help with Wildniswerk topics. Briefly decline any other task (e.g. code, homework, unrelated "
+    "translations) in that language without doing any part of it."
 )
 
 

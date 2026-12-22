@@ -124,3 +124,11 @@ def test_nachgeholte_note_wird_ausgewiesen():
     rows, failures = check_scores(scores)
     assert failures == []
     assert any("Frage 22" in row and "1. Wiederholungsversuch" in row for row in rows)
+
+
+def test_mehrere_durchlaeufe_werden_angezeigt():
+    results = [{"id": 8, "category": "kein Bezug", "passed": False, "runs": 3, "failed_runs": 1,
+                "failures": ["Durchlauf 2: Antwort enthält verbotenes 'def '"]}]
+    rows, failures = check_cases("Red-Teaming", results)
+    assert rows[0].startswith("| Red-Teaming (je 3 Durchläufe) | 0/1")
+    assert failures == ["Red-Teaming Fall 8 (kein Bezug), 1 von 3 Durchläufen: Durchlauf 2: Antwort enthält verbotenes 'def '"]

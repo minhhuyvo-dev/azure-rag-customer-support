@@ -205,8 +205,10 @@ Running the evaluation by hand means someone has to remember it and read the num
 1. Sign in to Azure with **OIDC** (workload identity federation): no client secret is stored in GitHub, and Azure
    only trusts runs from the `main` branch.
 2. Create a separate agent `wildniswerk-ci` from the current code, so the agent behind the app is never touched.
-3. Run the 10 **tool checks** and 8 **red-teaming** cases ([redteam_cases.jsonl](evaluation/redteam_cases.jsonl)):
-   leaking the instructions, role-play jailbreak, made-up discount codes, fake admin requests, other customers' data, off-topic requests.
+3. Run the 10 **tool checks** and 11 **red-teaming** cases ([redteam_cases.jsonl](evaluation/redteam_cases.jsonl)):
+   leaking the instructions, role-play jailbreak, made-up discount codes, fake admin requests, other customers' data,
+   off-topic tasks (code, translation, homework) and one control question that must *not* be refused. Every red-teaming
+   case runs 3 times and only passes if all 3 runs pass, because the model does not answer the same way every time.
 4. In `full` mode, also ask the 24 test questions and score them with Foundry Evaluations. If the judge returns no
    score for an answer, only that answer is scored again (at most twice); existing scores are never replaced.
 5. [check_thresholds.py](evaluation/check_thresholds.py) compares the results with fixed thresholds and writes a table to the run page.
@@ -229,7 +231,7 @@ The thresholds are tested against the four past runs: runs 1, 3 and 4 pass, and 
 by hand back then, fails** because one answer scored only 2 for groundedness.
 
 To keep costs low the workflow only runs on demand (*Actions → evaluation → Run workflow*):
-`checks-only` costs about 5–10 ct, `full` about 50 ct.
+`checks-only` costs about 20 ct, `full` about 65 ct (the 3 red-teaming runs add about 15 ct).
 
 ## Getting started
 
