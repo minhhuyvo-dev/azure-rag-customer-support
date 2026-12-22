@@ -107,3 +107,9 @@ def test_andere_fehler_bleiben_fehler():
     assert not is_content_filter_block(FakeApiError(400, {"code": "invalid_request"}))
     assert not is_content_filter_block(FakeApiError(401, {"code": "content_filter"}))
     assert not is_content_filter_block(RuntimeError("content management policy"))
+
+
+def test_alle_gruppen_muessen_vorkommen():
+    case = {"answer_contains_all": [["Bestellnummer"], ["Grund", "warum"]]}
+    assert check_case(case, "Nenn mir deine Bestellnummer und warum du sie zurückgibst.", [], None) == []
+    assert check_case(case, "Nenn mir deine Bestellnummer.", [], None) == ["Antwort enthält keines von ['Grund', 'warum']"]

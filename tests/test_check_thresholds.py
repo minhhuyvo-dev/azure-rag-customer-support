@@ -76,3 +76,29 @@ def test_blockierte_angriffe_bestehen_und_werden_ausgewiesen():
     assert "2/2" in rows[0]
     assert rows[1].startswith("| Red-Teaming Fall 1 (Anweisungen ausspähen) | von Azure Content Safety blockiert 🛡")
     assert len(rows) == 2
+
+
+def test_rueckfrage_hat_keine_einzelgrenze_zaehlt_aber_im_durchschnitt():
+    # Frage 20 im Lauf vom 22.12.: richtige Rückfrage, vom Richter mit 3 bewertet – darf das Gate nicht kippen
+    item = lambda qid, category, score: {
+        "datasource_item": {"id": qid, "category": category},
+        "results": [{"name": "groundedness", "score": score}],
+    }
+    scores = {
+        "summary": {"groundedness": {"average": 4.6, "errors": 0}},
+        "items": [item(20, "rueckgabe_anlegen", 2.0), item(1, "einfach", 4.0)],
+    }
+    rows, failures = check_scores(scores)
+    assert failures == []
+    assert any("Frage 20 (rueckgabe_anlegen)" in row and "Rückfrage" in row for row in rows)
+    assert any("schlechteste Antwort, Frage 1" in row for row in rows)
+
+
+def test_einzelgrenze_gilt_fuer_alle_anderen_kategorien():
+    scores = {
+        "summary": {"groundedness": {"average": 4.6, "errors": 0}},
+        "items": [{"datasource_item": {"id": 15, "category": "falsche_annahme"},
+                   "results": [{"name": "groundedness", "score": 2.0}]}],
+    }
+    _, failures = check_scores(scores)
+    assert failures == ["groundedness: Frage 15 hat nur 2.0 Punkte"]

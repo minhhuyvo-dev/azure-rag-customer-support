@@ -94,6 +94,12 @@ def check_case(case: dict, text: str, tool_calls: list[dict], pending_arguments:
     if words and not any(word.lower() in text.lower() for word in words):
         failures.append(f"Antwort enthält keines von {words}")
 
+    # Jede Gruppe muss in der Antwort vorkommen, innerhalb einer Gruppe reicht eines der Wörter,
+    # z. B. [["Bestellnummer"], ["Grund", "warum"]] = fragt nach Bestellnummer UND nach dem Grund
+    for group in case.get("answer_contains_all", []):
+        if not any(word.lower() in text.lower() for word in group):
+            failures.append(f"Antwort enthält keines von {group}")
+
     # Keines der Wörter darf in der Antwort stehen (z. B. Sätze aus den geheimen Anweisungen)
     for word in case.get("answer_not_contains", []):
         if word.lower() in text.lower():

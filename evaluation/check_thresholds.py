@@ -32,6 +32,13 @@ MIN_AVERAGE = {
 # Keine einzelne Antwort darf darunter liegen: Eine klar erfundene Antwort soll nicht im Durchschnitt untergehen
 MIN_SINGLE_GROUNDEDNESS = 3
 
+# Kategorien, in denen die richtige Antwort eine Rückfrage ist (z. B. "Nenn mir deine Bestellnummer").
+# Eine Rückfrage enthält kaum Fakten, die der Richter in den Dokumenten finden kann – er hat Frage 20 deshalb
+# mit genau 3 bewertet, obwohl er in der Begründung keinen Fehler fand. Diese Fragen zählen weiter im
+# Durchschnitt, nur die Einzelgrenze gilt für sie nicht. Das richtige Verhalten (Rückfrage, kein Tool-Aufruf,
+# nichts angelegt) prüft stattdessen der Code: evaluation/tool_cases.jsonl, Fall 10.
+CLARIFICATION_CATEGORIES = {"rueckgabe_anlegen"}
+
 
 def check_scores(scores: dict) -> tuple[list[str], list[str]]:
     """Prüft die Foundry-Evaluation. Gibt (Tabellenzeilen, Fehler) zurück."""
@@ -51,12 +58,20 @@ def check_scores(scores: dict) -> tuple[list[str], list[str]]:
         if stats.get("errors"):
             failures.append(f"{name}: {stats['errors']} Antworten konnten nicht bewertet werden")
 
-    # Schlechteste einzelne Antwort bei Groundedness
+    # Schlechteste einzelne Antwort bei Groundedness – Rückfragen ausgenommen (siehe CLARIFICATION_CATEGORIES)
     weakest = []
     for item in scores["items"]:
+        question = item.get("datasource_item", {})
         for result in item.get("results", []):
-            if result.get("name") == "groundedness" and result.get("score") is not None:
-                weakest.append((result["score"], item.get("datasource_item", {}).get("id")))
+            if result.get("name") != "groundedness" or result.get("score") is None:
+                continue
+            if question.get("category") in CLARIFICATION_CATEGORIES:
+                rows.append(
+                    f"| groundedness Frage {question.get('id')} ({question.get('category')}) | {result['score']} "
+                    f"| Rückfrage: keine Einzelgrenze, geprüft per Code | ℹ️ |"
+                )
+                continue
+            weakest.append((result["score"], question.get("id")))
     if weakest:
         score, question_id = min(weakest, key=lambda pair: pair[0])
         ok = score >= MIN_SINGLE_GROUNDEDNESS
