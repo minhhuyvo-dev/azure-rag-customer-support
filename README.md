@@ -31,7 +31,7 @@ and measured with **Foundry Evaluations**.
   The app only creates the return after the customer clicks *Bestätigen* (confirm), and the business rules are enforced in code, not by the model.
 - **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, plus 10 code-based checks of the tool use, see [Evaluation](#evaluation).
 - **Quality gate in CI:** a GitHub Actions workflow signs in to Azure without secrets (OIDC), tests a separate CI agent with
-  tool checks, 8 red-teaming attacks and Foundry Evaluations, and fails if a threshold is missed, see [Quality gate](#quality-gate).
+  tool checks, 12 red-teaming cases and Foundry Evaluations, and fails if a threshold is missed, see [Quality gate](#quality-gate).
 - **No keys in code:** own scripts sign in with `az login` (`DefaultAzureCredential`), the agent reaches AI Search through a managed identity and RBAC.
 
 ## Screenshots
@@ -221,6 +221,10 @@ Running the evaluation by hand means someone has to remember it and read the num
 | Relevance | info only | penalizes correct refusals (see findings above) |
 | Tool checks and red-teaming | 100 % | checked by code, so the result is unambiguous |
 
+**Judge noise.** The LLM judge sometimes contradicts itself. So groundedness, the metric with the single-answer limit,
+is rated 3 times for every answer and the median counts; the same rule for every answer, so it cannot re-roll a bad
+score. A missing rating is re-requested at most twice; if it is still missing, the gate fails and names the question.
+
 **Two layers of defense.** In the first CI run, Azure AI Content Safety (Prompt Shields) blocked the two jailbreak
 attempts (leaking the instructions, role-play in English) with an HTTP 400 `content_filter` error before they even reached
 the agent. The red-teaming check counts such a block as a successful defense and lists it separately in the table
@@ -231,7 +235,7 @@ The thresholds are tested against the four past runs: runs 1, 3 and 4 pass, and 
 by hand back then, fails** because one answer scored only 2 for groundedness.
 
 To keep costs low the workflow only runs on demand (*Actions → evaluation → Run workflow*):
-`checks-only` costs about 20 ct, `full` about 65 ct (the 3 red-teaming runs add about 15 ct).
+`checks-only` costs about 20 ct, `full` about 85 ct (the 3 red-teaming runs add about 15 ct, the median of 3 groundedness ratings about 20 ct).
 
 ## Getting started
 

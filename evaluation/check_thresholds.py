@@ -64,6 +64,11 @@ def check_scores(scores: dict) -> tuple[list[str], list[str]]:
         if not ok:
             failures.append(f"{name}: Durchschnitt {average} liegt unter {minimum}")
 
+    # Mehrere Richter-Bewertungen je Antwort (evaluate.py): sichtbar machen, dass der Median zählt
+    rounds = max((len(result.get("scores") or []) for item in scores["items"] for result in item.get("results") or []), default=0)
+    if rounds > 1:
+        rows.append(f"| Richter-Noten | Median aus {rounds} Bewertungen je Antwort | gilt für alle Antworten | ℹ️ |")
+
     # Ohne Note kein Urteil: Jede fehlende Note macht das Gate rot – mit Fragenummer und Fehlertext.
     # Nachgeholte Noten (evaluate.py wiederholt fehlende automatisch) werden eigens ausgewiesen.
     for item in scores["items"]:

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evaluation"))
 from evaluate import find_missing, merge_missing  # noqa: E402
 import evaluate  # noqa: E402
 import pytest  # noqa: E402
+import check_thresholds  # noqa: E402
 
 
 def item(qid, **scores):
@@ -94,3 +95,61 @@ def test_wait_for_run_bricht_nach_frist_ab_statt_endlos_zu_warten():
         evaluate.wait_for_run(_FakeClient(["in_progress"]), "e", "r", max_wait_minutes=1,
                               clock=clock, sleep=clock.sleep)
     assert clock.now <= 70  # hat nach etwa einer Minute aufgegeben
+
+
+# --- Median aus mehreren Richter-Bewertungen ---------------------------------------------------
+
+
+def test_median_gleicht_einen_ausrutscher_des_richters_aus():
+    # Frage 16 am 22.12.2026: richtige Antwort, Richter gab einmal 2 Punkte
+    rounds = [
+        [item(16, groundedness=2.0, relevance=4.0)],
+        [item(16, groundedness=5.0)],
+        [item(16, groundedness=5.0)],
+    ]
+    combined = evaluate.combine_rounds(rounds, ("groundedness",))
+    results = {result["name"]: result for result in combined[0]["results"]}
+    assert results["groundedness"]["score"] == 5.0
+    assert results["groundedness"]["scores"] == [2.0, 5.0, 5.0]
+    assert results["relevance"]["score"] == 4.0  # nur einmal bewertet, bleibt unverändert
+
+
+def test_median_hebt_eine_schlechte_antwort_nicht_an():
+    # Gilt in beide Richtungen: Ein Ausreißer nach oben rettet eine schwache Antwort nicht
+    rounds = [[item(5, groundedness=2.0)], [item(5, groundedness=5.0)], [item(5, groundedness=2.0)]]
+    assert evaluate.combine_rounds(rounds, ("groundedness",))[0]["results"][0]["score"] == 2.0
+
+
+def test_median_uebernimmt_die_begruendung_der_median_runde():
+    first = item(3, groundedness=1.0)
+    first["results"][0]["reason"] = "Ausreißer"
+    second = item(3, groundedness=4.0)
+    second["results"][0]["reason"] = "Mitte"
+    third = item(3, groundedness=5.0)
+    result = evaluate.combine_rounds([[first], [second], [third]], ("groundedness",))[0]["results"][0]
+    assert result["reason"] == "Mitte"
+
+
+def test_fehlt_eine_runde_bleibt_die_note_leer_und_das_gate_rot():
+    rounds = [[item(22, groundedness=5.0)], [item(22, groundedness=None)], [item(22, groundedness=5.0)]]
+    result = evaluate.combine_rounds(rounds, ("groundedness",))[0]["results"][0]
+    assert result["score"] is None
+    assert result["scores"] == [5.0, None, 5.0]
+
+
+def test_nachgeholte_note_bleibt_sichtbar():
+    retried = item(22, groundedness=4.0)
+    retried["results"][0]["retried"] = 1
+    rounds = [[item(22, groundedness=5.0)], [retried], [item(22, groundedness=5.0)]]
+    result = evaluate.combine_rounds(rounds, ("groundedness",))[0]["results"][0]
+    assert result["score"] == 5.0 and result["retried"] == 1
+
+
+def test_gate_zeigt_median_und_nennt_fehlende_runde():
+    combined = evaluate.combine_rounds(
+        [[item(22, groundedness=5.0)], [item(22, groundedness=None)], [item(22, groundedness=5.0)]], ("groundedness",)
+    )
+    summary = {"groundedness": {"average": 5.0, "passed": 1, "count": 1, "errors": 1}}
+    rows, failures = check_thresholds.check_scores({"summary": summary, "items": combined})
+    assert any("Median aus 3" in row for row in rows)
+    assert any("Frage 22 nicht bewertet" in failure for failure in failures)
