@@ -11,6 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evaluation"))
 
 from evaluate import find_missing, merge_missing  # noqa: E402
+import evaluate  # noqa: E402
+import pytest  # noqa: E402
 
 
 def item(qid, **scores):
@@ -52,3 +54,43 @@ def test_erneut_fehlende_note_bleibt_fehlend():
 def test_unbekannte_frage_im_wiederholungslauf_wird_ignoriert():
     items = [item(22, groundedness=None)]
     assert merge_missing(items, [item(99, groundedness=5.0)], attempt=1) == []
+
+
+class _FakeRuns:
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+
+    def retrieve(self, run_id, eval_id):
+        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        return type("Run", (), {"status": status})()
+
+
+class _FakeClient:
+    def __init__(self, statuses):
+        self.evals = type("Evals", (), {"runs": _FakeRuns(statuses)})()
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_wait_for_run_gibt_fertigen_lauf_zurueck():
+    clock = _FakeClock()
+    run = evaluate.wait_for_run(_FakeClient(["queued", "in_progress", "completed"]), "e", "r",
+                                clock=clock, sleep=clock.sleep)
+    assert run.status == "completed"
+
+
+def test_wait_for_run_bricht_nach_frist_ab_statt_endlos_zu_warten():
+    clock = _FakeClock()
+    with pytest.raises(SystemExit, match="nach 1 Minuten"):
+        evaluate.wait_for_run(_FakeClient(["in_progress"]), "e", "r", max_wait_minutes=1,
+                              clock=clock, sleep=clock.sleep)
+    assert clock.now <= 70  # hat nach etwa einer Minute aufgegeben

@@ -245,6 +245,24 @@ Changes:
   only make a rare failure more visible, never hide one. If a case fails one time in ten, a single run catches it with
   10 % probability, three runs with about 27 %. Cost: about 15 ct more per workflow run.
 
+### CI run 6: cancelled by the time limit (no result)
+
+The first full run after the three-times red-teaming was stopped by GitHub after the 30-minute job limit, while it was
+still asking the test questions. No scores were produced.
+
+- **Proven (step times from the GitHub API):** red-teaming took 22 min 41 s for 33 agent calls. Before, the same step
+  usually took about 35 s for 8 calls, so about 4 s per call. But one earlier run already needed 11 min for those 8
+  calls, and "ask test questions" varied between 2 and 22 min for the same 24 questions.
+- **Not proven, but likely:** single requests hang. The OpenAI client waits up to 10 minutes for a reply by default
+  before it gives up, so one hanging request costs about 10 minutes. That fits the 11-minute run exactly.
+- **Also found:** the script that waits for Foundry Evaluations polled in an endless loop with no time limit.
+
+Changes:
+- every agent request now gives up after 90 seconds and is retried at most twice (instead of waiting 10 minutes);
+- the Foundry wait loop gives up after 15 minutes with a clear message;
+- every expensive workflow step has its own time limit (10–15 min), so a hang shows *which* step hung; the job limit is
+  now 60 minutes.
+
 ## Cost
 
 | | Cost (approx.) |
