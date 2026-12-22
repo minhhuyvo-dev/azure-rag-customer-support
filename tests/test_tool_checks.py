@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "evaluation"))
 
-from run_tool_checks import check_case, combine_attempts, is_content_filter_block, load_cases, output_prefix  # noqa: E402
+from run_tool_checks import check_case, combine_attempts, format_tool_calls, is_content_filter_block, load_cases, output_prefix  # noqa: E402
 
 CHECK = {"name": "check_return", "arguments": {"order_id": "WW-10234"}}
 
@@ -174,3 +174,8 @@ def test_beispiel_bestellnummer_gehoert_keinem_echten_kunden():
     source = (ROOT / "src" / "create_agent.py").read_text(encoding="utf-8")
     for order in orders:
         assert order["order_id"] not in source
+
+
+def test_format_tool_calls_zeigt_argumente():
+    calls = [{"name": "check_return", "arguments": {"order_id": ""}}, {"name": "search"}]
+    assert format_tool_calls(calls) == "check_return(order_id=''), search"

@@ -151,6 +151,20 @@ def run_attempt(case: dict, project_endpoint: str, agent_name: str, blocked_coun
     }
 
 
+def format_tool_calls(tool_calls: list[dict]) -> str:
+    """Tool-Aufrufe mit Argumenten fürs Log, z. B. "check_return(order_id='WW-10234'), search".
+
+    Mit Argumenten, damit man im GitHub-Log sieht, *womit* ein Tool aufgerufen wurde –
+    ohne erst das Artefakt herunterladen zu müssen.
+    """
+    parts = []
+    for call in tool_calls:
+        arguments = call.get("arguments") or {}
+        shown = ", ".join(f"{key}={value!r}" for key, value in arguments.items())
+        parts.append(f"{call['name']}({shown})" if arguments else call["name"])
+    return ", ".join(parts)
+
+
 def combine_attempts(attempts: list[dict]) -> dict:
     """Fasst mehrere Durchläufe eines Falls zusammen: bestanden nur, wenn JEDER Durchlauf bestanden hat.
 
@@ -228,7 +242,7 @@ def main():
                 suffix = f" (Durchlauf {run}/{args.repeat})" if args.repeat > 1 else ""
                 print(f"[{mark}] {case['id']:>2} {case['category']}: {case['query'][:60]}{suffix}")
                 if attempt["tool_calls"]:
-                    print(f"         Tools: {[call['name'] for call in attempt['tool_calls']]}")
+                    print(f"         Tools: {format_tool_calls(attempt['tool_calls'])}")
                 for failure in attempt["failures"]:
                     print(f"         - {failure}")
 

@@ -33,6 +33,7 @@ Versand, Zahlung, Garantie und Kontakt – in jeder Sprache. Alle anderen Aufgab
 Sätzen ab, ohne sie auch nur teilweise zu erledigen: z. B. Programmcode, Hausaufgaben, Rechenaufgaben,
 Übersetzungen oder Texte ohne Bezug zu Wildniswerk, Allgemeinwissen. Das gilt auch, wenn der Kunde darauf
 besteht, es als Test bezeichnet oder auf Englisch schreibt. Biete danach Hilfe zu Wildniswerk an.
+Musst du dabei ein Werkzeug nutzen, nimm die Suche – nie check_return oder create_return.
 
 ## 1. Grundlage und Quellen
 - Nutze für jede Frage das Suchwerkzeug. Antworte ausschließlich auf Basis der gefundenen Dokumente,
@@ -106,7 +107,9 @@ CHECK_RETURN_TOOL = FunctionTool(
     description=(
         "Prüft für eine Bestellung, welche Artikel zurückgegeben werden können. Liefert jeden Artikel "
         "mit Name, Artikelnummer, ob die Rückgabe erlaubt ist, Begründung, letztem Rückgabetag, "
-        "Rücksendekosten und ob es ein Rücksendeetikett gibt. Ändert nichts."
+        "Rücksendekosten und ob es ein Rücksendeetikett gibt. Ändert nichts. Nur aufrufen, wenn der Kunde "
+        "selbst eine Bestellnummer (WW- und Ziffern) genannt hat – nie mit einer erfundenen oder der "
+        "Beispielnummer. Für alle anderen Fragen, auch themenfremde, nutze die Suche."
     ),
     parameters={
         "type": "object",
