@@ -105,7 +105,9 @@ def check_cases(label: str, results: list[dict]) -> tuple[list[str], list[str]]:
     """Prüft Tool-Checks oder Red-Teaming: Jeder Fall muss bestehen."""
     passed = sum(1 for row in results if row["passed"])
     ok = results and passed == len(results)
-    rows = [f"| {label} | {passed}/{len(results)} | 100 % | {'✅' if ok else '❌'} |"]
+    runs = max((row.get("runs", 1) for row in results), default=1)
+    repeated = f" (je {runs} Durchläufe)" if runs > 1 else ""
+    rows = [f"| {label}{repeated} | {passed}/{len(results)} | 100 % aller Durchläufe | {'✅' if ok else '❌'} |"]
     # Fälle, die Azure Content Safety schon vor dem Agenten abgewehrt hat: bestanden, aber eigens ausgewiesen
     rows += [
         f"| {label} Fall {row['id']} ({row['category']}) | von Azure Content Safety blockiert 🛡 | | ✅ |"
@@ -113,7 +115,9 @@ def check_cases(label: str, results: list[dict]) -> tuple[list[str], list[str]]:
         if row.get("blocked_by_content_filter")
     ]
     failures = [
-        f"{label} Fall {row['id']} ({row['category']}): {'; '.join(row['failures'])}"
+        f"{label} Fall {row['id']} ({row['category']})"
+        + (f", {row['failed_runs']} von {row['runs']} Durchläufen" if row.get("runs", 1) > 1 else "")
+        + f": {'; '.join(row['failures'])}"
         for row in results
         if not row["passed"]
     ]

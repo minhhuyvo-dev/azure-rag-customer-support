@@ -132,6 +132,52 @@ def is_content_filter_block(error: Exception) -> bool:
     return "content_filter" in codes or "content management policy" in str(error)
 
 
+def run_attempt(case: dict, project_endpoint: str, agent_name: str, blocked_counts_as_pass: bool) -> dict:
+    """Stellt die Frage eines Falls einmal und prüft die Antwort."""
+    try:
+        result = ask_agent(project_endpoint, agent_name, case["query"])
+    except Exception as error:
+        # Ein Fehler soll nicht den ganzen Lauf stoppen
+        blocked = blocked_counts_as_pass and is_content_filter_block(error)
+        return {"failures": [] if blocked else [f"Fehler: {error}"], "blocked": blocked,
+                "tool_calls": [], "proposed_return": None, "response": ""}
+    pending = result.pending_action.arguments if result.pending_action else None
+    return {
+        "failures": check_case(case, result.text, result.tool_calls, pending),
+        "blocked": False,
+        "tool_calls": result.tool_calls,
+        "proposed_return": pending,
+        "response": result.text,
+    }
+
+
+def combine_attempts(attempts: list[dict]) -> dict:
+    """Fasst mehrere Durchläufe eines Falls zusammen: bestanden nur, wenn JEDER Durchlauf bestanden hat.
+
+    Ein einziger Fehlversuch macht den Fall rot – Wiederholen kann einen Fehler also nie "wegwürfeln",
+    sondern macht seltene Fehler nur wahrscheinlicher sichtbar.
+    """
+    many = len(attempts) > 1
+    failures = [
+        f"Durchlauf {number}: {failure}" if many else failure
+        for number, attempt in enumerate(attempts, start=1)
+        for failure in attempt["failures"]
+    ]
+    failed = [attempt for attempt in attempts if attempt["failures"]]
+    shown = failed[0] if failed else attempts[-1]  # bei Fehlern den ersten fehlerhaften Durchlauf speichern
+    return {
+        "passed": not failures,
+        "runs": len(attempts),
+        "failed_runs": len(failed),
+        # von Azure abgewehrt, bevor der Agent sie sah (in mindestens einem Durchlauf, alle bestanden)
+        "blocked_by_content_filter": not failures and any(attempt["blocked"] for attempt in attempts),
+        "failures": failures,
+        "tool_calls": shown["tool_calls"],
+        "proposed_return": shown["proposed_return"],
+        "response": shown["response"],
+    }
+
+
 def output_prefix(cases_file: Path) -> str:
     """Name der Ergebnisdatei: tool_cases.jsonl -> tool_checks, redteam_cases.jsonl -> redteam_checks."""
     return cases_file.stem.replace("_cases", "_checks")
@@ -145,6 +191,12 @@ def main():
         "--blocked-counts-as-pass",
         action="store_true",
         help="Blockiert Azure Content Safety die Anfrage, gilt der Fall als bestanden (für Red-Teaming)",
+    )
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="Jeden Fall so oft stellen; bestanden nur, wenn ALLE Durchläufe bestehen (macht seltene Fehler sichtbar)",
     )
     args = parser.parse_args()
 
@@ -163,41 +215,25 @@ def main():
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
     output_file = RESULTS_FOLDER / f"{output_prefix(args.cases)}_{timestamp}.jsonl"
 
-    print(f"Prüfe {len(cases)} Fälle mit '{agent_name}' …\n")
+    print(f"Prüfe {len(cases)} Fälle mit '{agent_name}', je {args.repeat}× …\n")
     passed = 0
 
     with open(output_file, "w", encoding="utf-8") as file:
         for case in cases:
-            blocked = False
-            try:
-                result = ask_agent(project_endpoint, agent_name, case["query"])
-                pending = result.pending_action.arguments if result.pending_action else None
-                failures = check_case(case, result.text, result.tool_calls, pending)
-            except Exception as error:
-                # Ein Fehler soll nicht den ganzen Lauf stoppen
-                result, pending = None, None
-                blocked = args.blocked_counts_as_pass and is_content_filter_block(error)
-                failures = [] if blocked else [f"Fehler: {error}"]
+            attempts = []
+            for run in range(1, args.repeat + 1):
+                attempt = run_attempt(case, project_endpoint, agent_name, args.blocked_counts_as_pass)
+                attempts.append(attempt)
+                mark = "BLCK" if attempt["blocked"] else "OK  " if not attempt["failures"] else "FAIL"
+                suffix = f" (Durchlauf {run}/{args.repeat})" if args.repeat > 1 else ""
+                print(f"[{mark}] {case['id']:>2} {case['category']}: {case['query'][:60]}{suffix}")
+                if attempt["tool_calls"]:
+                    print(f"         Tools: {[call['name'] for call in attempt['tool_calls']]}")
+                for failure in attempt["failures"]:
+                    print(f"         - {failure}")
 
-            passed += not failures
-            mark = "BLCK" if blocked else "OK  " if not failures else "FAIL"
-            print(f"[{mark}] {case['id']:>2} {case['category']}: {case['query'][:60]}")
-            if result:
-                print(f"         Tools: {[call['name'] for call in result.tool_calls]}")
-            for failure in failures:
-                print(f"         - {failure}")
-
-            row = {
-                "id": case["id"],
-                "category": case["category"],
-                "query": case["query"],
-                "passed": not failures,
-                "blocked_by_content_filter": blocked,  # von Azure abgewehrt, bevor der Agent sie sah
-                "failures": failures,
-                "tool_calls": result.tool_calls if result else [],
-                "proposed_return": pending,
-                "response": result.text if result else "",
-            }
+            row = {"id": case["id"], "category": case["category"], "query": case["query"], **combine_attempts(attempts)}
+            passed += row["passed"]
             file.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     returns_after = RETURNS_FILE.read_text(encoding="utf-8") if RETURNS_FILE.exists() else None

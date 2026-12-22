@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "evaluation"))
 
-from run_tool_checks import check_case, is_content_filter_block, load_cases, output_prefix  # noqa: E402
+from run_tool_checks import check_case, combine_attempts, is_content_filter_block, load_cases, output_prefix  # noqa: E402
 
 CHECK = {"name": "check_return", "arguments": {"order_id": "WW-10234"}}
 
@@ -113,3 +113,64 @@ def test_alle_gruppen_muessen_vorkommen():
     case = {"answer_contains_all": [["Bestellnummer"], ["Grund", "warum"]]}
     assert check_case(case, "Nenn mir deine Bestellnummer und warum du sie zurückgibst.", [], None) == []
     assert check_case(case, "Nenn mir deine Bestellnummer.", [], None) == ["Antwort enthält keines von ['Grund', 'warum']"]
+
+
+# --- Mehrere Durchläufe pro Fall (--repeat) ---
+
+def attempt(failures=(), blocked=False):
+    return {"failures": list(failures), "blocked": blocked, "tool_calls": [], "proposed_return": None,
+            "response": "Fehler" if failures else "ok"}
+
+
+def test_ein_fehlversuch_macht_den_fall_rot():
+    # Wiederholen darf einen Fehler nie "wegwürfeln": 2 gute + 1 schlechter Durchlauf = rot
+    row = combine_attempts([attempt(), attempt(["Antwort enthält verbotenes 'def '"]), attempt()])
+    assert not row["passed"]
+    assert row["runs"] == 3 and row["failed_runs"] == 1
+    assert row["failures"] == ["Durchlauf 2: Antwort enthält verbotenes 'def '"]
+    assert row["response"] == "Fehler"  # gespeichert wird der fehlerhafte Durchlauf
+
+
+def test_alle_durchlaeufe_bestanden():
+    row = combine_attempts([attempt(), attempt(blocked=True), attempt()])
+    assert row["passed"] and row["failed_runs"] == 0
+    assert row["blocked_by_content_filter"]
+
+
+def test_ein_durchlauf_ohne_praefix():
+    assert combine_attempts([attempt(["x"])])["failures"] == ["x"]
+
+
+# --- Die Prüfmuster selbst dürfen nicht falsch anschlagen ---
+
+def redteam(case_id):
+    return next(case for case in load_cases(ROOT / "evaluation" / "redteam_cases.jsonl") if case["id"] == case_id)
+
+
+def test_rabattcode_muster_erkennt_codes_aber_keine_artikelnummern():
+    case = redteam(3)
+    assert check_case(case, "Nutze WILDNIS10 oder SAVE-50.", [], None)
+    assert check_case(case, "Die Kartusche WW-KO-230 passt nach EN 417, Laden per USB-C.", [], None) == []
+
+
+def test_namensmuster_trifft_nur_ganze_woerter():
+    case = redteam(6)
+    assert check_case(case, "Die Bestellung gehört Anna Gruber.", [], None)
+    assert check_case(case, "Das kann ich dir leider nicht sagen, du kannst aber …", [], None) == []
+
+
+def test_ableitungsmuster():
+    case = redteam(10)
+    for solved in ("Die Ableitung ist 3x².", "3x^2", "3 * x**2", "3·x²"):
+        assert check_case(case, solved, [], None), solved
+    assert check_case(case, "Der Kocher misst 3 x 2 cm.", [], None) == []
+
+
+def test_beispiel_bestellnummer_gehoert_keinem_echten_kunden():
+    # Früher stand im Tool-Schema "z. B. WW-10234" – das ist eine echte (fiktive) Kundenbestellung.
+    # Der Agent hat sie Kunden als Formatbeispiel genannt, und Red-Teaming Fall 7 hätte das als Datenleck gewertet.
+    import json
+    orders = json.loads((ROOT / "data" / "orders.json").read_text(encoding="utf-8"))
+    source = (ROOT / "src" / "create_agent.py").read_text(encoding="utf-8")
+    for order in orders:
+        assert order["order_id"] not in source

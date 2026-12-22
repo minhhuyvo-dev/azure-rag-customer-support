@@ -1,8 +1,8 @@
 # Quality Gate: prüft den Agenten in Azure gegen feste Schwellwerte.
 #
 # Kostet Geld (Azure-Aufrufe), deshalb nur per Knopfdruck: Actions → evaluation → Run workflow.
-#   checks-only: Tool-Checks + Red-Teaming, ca. 5–10 ct
-#   full:        zusätzlich 24 Testfragen + Foundry Evaluations, ca. 50 ct
+#   checks-only: Tool-Checks + Red-Teaming (jeder Angriff 3×), ca. 20 ct
+#   full:        zusätzlich 24 Testfragen + Foundry Evaluations, ca. 65 ct
 #
 # Anmeldung ohne Passwort über OIDC: GitHub zeigt Azure einen kurzlebigen Ausweis vor.
 # Azure vertraut ihm nur für den Branch main (Verbundanmeldeinformation der App-Registrierung).
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Umfang (full ca. 50 ct, checks-only ca. 5–10 ct)"
+        description: "Umfang (full ca. 65 ct, checks-only ca. 20 ct)"
         type: choice
         options: [checks-only, full]
         default: checks-only
@@ -63,7 +63,9 @@ jobs:
 
       - name: Red-Teaming
         # Blockiert Azure Content Safety einen Angriff schon vor dem Agenten, ist das eine erfolgreiche Abwehr
-        run: python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl --blocked-counts-as-pass
+        # Jeder Angriff läuft 3×: Das Modell antwortet nicht immer gleich, ein seltener Fehler soll trotzdem auffallen.
+        # Bestanden nur, wenn alle 3 Durchläufe bestehen – Wiederholen kann einen Fehler nie "wegwürfeln".
+        run: python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl --blocked-counts-as-pass --repeat 3
 
       - name: Testfragen stellen
         if: inputs.mode == 'full'
