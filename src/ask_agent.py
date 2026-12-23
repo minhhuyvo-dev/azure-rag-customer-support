@@ -215,8 +215,9 @@ def run_agent(
                     response = openai.responses.create(tool_choice=tool_choice, **request)
                 except Exception as error:
                     # Kennt Foundry "nur die Suche" nicht, einmal mit "required" weiter – und künftig gleich so.
-                    # Andere Fehler (z. B. Content Safety) unverändert weiterreichen.
-                    if tool_choice is not SEARCH_ONLY or is_content_filter_error(error):
+                    # Andere Fehler (Content Safety, Zeitüberschreitung, Netzwerk) unverändert weiterreichen.
+                    rejected = getattr(error, "status_code", None) == 400 and not is_content_filter_error(error)
+                    if tool_choice is not SEARCH_ONLY or not rejected:
                         raise
                     global _search_only_supported
                     _search_only_supported = False

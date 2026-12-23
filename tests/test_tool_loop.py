@@ -240,7 +240,9 @@ class Rejecting(FakeFoundry):
     def create(self, **kwargs):
         if kwargs.get("tool_choice") == ask_agent.SEARCH_ONLY:
             self.requests.append(kwargs)
-            raise RuntimeError(self.error)
+            error = RuntimeError(self.error)
+            error.status_code = 400  # wie openai.BadRequestError
+            raise error
         return super().create(**kwargs)
 
 
@@ -272,3 +274,16 @@ def test_verbotene_rueckgabe_wird_gar_nicht_erst_zur_bestaetigung_vorgelegt():
     assert refused["created"] is False and refused["reason"]
     allowed = ask_agent.validate_proposal({"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"})
     assert allowed is None
+
+
+def test_zeitueberschreitung_schaltet_nur_suche_nicht_ab(monkeypatch):
+    class Timeout(FakeFoundry):
+        def create(self, **kwargs):
+            raise TimeoutError("timed out")  # kein Status 400: kein Hinweis auf fehlende Unterstützung
+
+    monkeypatch.setattr(ask_agent, "AIProjectClient", Timeout([]))
+    monkeypatch.setattr(ask_agent, "DefaultAzureCredential", lambda: None)
+    monkeypatch.setattr(ask_agent, "_search_only_supported", True)
+    with pytest.raises(TimeoutError):
+        ask_agent.ask_agent("endpoint", "agent", "Hallo")
+    assert ask_agent.first_tool_choice("Hallo") == ask_agent.SEARCH_ONLY
