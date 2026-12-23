@@ -328,6 +328,26 @@ Changes: the schema says how to tell an order number from an article number (wit
 description and the return rules say to always call `check_return` when a customer gives an order number and asks about
 a return, and the log now prints the agent's answer for every failed check.
 
+### CI run 10 (full) and a look across all runs
+
+Groundedness 4.62, completeness 4.62, Q20 at 5.0, red-teaming 12/12. Two failures: Q13 groundedness 2.0 (median of 3,
+answer not in the log) and tool case 6: the agent checked the order correctly, then asked in text "Bitte bestätige mir
+dazu kurz den Grund: „zu klein“" instead of calling `create_return`, which shows the customer a confirmation card.
+The return deadline (2027-01-12) was fine, the date is not the cause.
+
+**Across all runs (GitHub logs):** in the 8 runs before the general topic limit (red-teaming fix, Dec 22) the tool checks passed 74 of
+74 times; in the 7 runs since then 65 of 70 (about 7 % failures), each time a different case: twice `check_return` without an order
+number (forced tool call), twice case 4 (once only searched, once the 14-day rule missing), once case 6. With 7 % per
+check, all 10 pass in about half of the runs. So most of these failures are noise around a real, but small, weakness,
+not one bug each.
+
+Changes:
+- **In code instead of instructions:** if the customer's message contains an order number (`WW-` and digits only),
+  the first round forces `check_return` (`tool_choice` for a function, documented in the Responses API). The sentence
+  in the instructions that tried to achieve this is removed.
+- **create_return:** if the customer already gave the reason, call `create_return` right away and never ask for a
+  confirmation in text, because the app shows a confirmation card.
+
 ## Cost
 
 | | Cost (approx.) |
