@@ -16,7 +16,7 @@ from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 
-from returns import check_order, create_return
+from returns import check_order, check_return, create_return
 
 # Wird bei jeder Frage mitgeschickt. Auf Englisch formuliert, damit das Modell
 # nicht schon durch die Sprache dieser Anweisung Richtung Deutsch gelenkt wird.
@@ -96,25 +96,58 @@ def ask_agent(
         # Jeder Tool-Aufruf braucht ein Ergebnis, sonst lehnt Foundry die nächste Anfrage ab
         input_items = cancel_outputs(pending_action) + input_items
 
-    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, first_tool_choice(question), debug)
+    tool_choice = first_tool_choice(question, follow_up=previous_response_id is not None)
+    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, tool_choice, debug)
 
 
-# Bestellnummern: WW- und nur Ziffern (Artikelnummern wie WW-SC-005 haben Buchstaben)
-ORDER_NUMBER = re.compile(r"\bWW-\d+\b", re.IGNORECASE)
+# Bestellnummern: WW, optional Bindestrich oder Leerzeichen, dann nur Ziffern (WW-10234, ww 10234, WW10234).
+# Artikelnummern wie WW-SC-005 haben Buchstaben und zählen nicht.
+ORDER_NUMBER = re.compile(r"\bWW[-\s]?\d{4,}\b", re.IGNORECASE)
+
+# Erste Runde ohne Bestellnummer: nur die Suche erlaubt. Ein Werkzeug muss der Agent trotzdem nutzen –
+# sonst ("auto") hat er schon ohne Suche geantwortet.
+SEARCH_ONLY = {"type": "allowed_tools", "mode": "required", "tools": [{"type": "azure_ai_search"}]}
+# Nimmt Foundry SEARCH_ONLY nicht an, merken wir uns das und nehmen "required" (siehe run_agent)
+_search_only_supported = True
 
 
-def first_tool_choice(question: str):
+def first_tool_choice(question: str, follow_up: bool = False):
     """Welches Werkzeug der Agent in der ersten Runde nutzen muss – im Code entschieden, nicht vom Modell.
 
-    Nennt der Kunde eine Bestellnummer, muss der Agent die Bestellung mit check_return prüfen: Fristen
-    und Ausnahmen gelten je Bestellung, die Suche allein reicht dafür nicht. Das als Satz in den
-    Anweisungen hat nicht gereicht (Tool-Check 4 hat einmal nur gesucht).
-    Sonst "required": Der Agent muss ein Werkzeug nutzen (meist die Suche). Ohne das ("auto")
-    entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
+    - Bestellnummer in der Nachricht: check_return erzwingen. Fristen und Ausnahmen gelten je Bestellung,
+      die Suche allein reicht nicht (Tool-Check 4 hat einmal nur gesucht).
+    - Keine Bestellnummer: nur die Suche. Gezwungen, irgendein Werkzeug zu nutzen, hat der Agent sonst
+      check_return ohne Nummer aufgerufen (Tool-Checks 2 und 10, Red-Teaming 8–10).
+    - Folgenachricht ohne Nummer ("Grund: zu klein"): Die Nummer kann in einer früheren Nachricht stehen,
+      die wir hier nicht sehen. Dann darf der Agent wie bisher jedes Werkzeug wählen ("required").
+    Ab der zweiten Runde entscheidet er immer selbst ("auto").
     """
     if ORDER_NUMBER.search(question):
         return {"type": "function", "name": "check_return"}
-    return "required"
+    if follow_up or not _search_only_supported:
+        return "required"
+    return SEARCH_ONLY
+
+
+def is_content_filter_error(error: Exception) -> bool:
+    """Hat Azure Content Safety die Anfrage blockiert? Das ist kein Problem mit tool_choice."""
+    return "content_filter" in str(error) or "content management" in str(error)
+
+
+def validate_proposal(arguments: dict) -> dict | None:
+    """Prüft einen create_return-Vorschlag, bevor der Kunde ihn bestätigen soll.
+
+    Gibt None zurück, wenn die Rückgabe erlaubt ist, sonst ein Ergebnis für den Agenten.
+    So sieht der Kunde nie eine Bestätigungskarte für eine Rückgabe, die die Regeln verbieten
+    (z. B. Gaskartusche oder abgelaufene Frist). create_return prüft beim Speichern ohnehin noch einmal.
+    """
+    try:
+        check = check_return(str(arguments["order_id"]), str(arguments["article_number"]))
+    except (KeyError, TypeError, AttributeError) as error:
+        return {"created": False, "reason": f"Ungültige Argumente für create_return: {error}"}
+    if check.allowed:
+        return None
+    return {"created": False, "reason": check.reason}
 
 
 def answer_pending_action(
@@ -172,13 +205,24 @@ def run_agent(
             for _ in range(MAX_TOOL_ROUNDS):
                 # Nur bei Folgefragen auf die vorherige Antwort verweisen
                 extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
-                response = openai.responses.create(
-                    input=input_items,
-                    tool_choice=tool_choice,
+                request = {
+                    "input": input_items,
                     # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
-                    extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
+                    "extra_body": {"agent_reference": {"name": agent_name, "type": "agent_reference"}},
                     **extra_args,
-                )
+                }
+                try:
+                    response = openai.responses.create(tool_choice=tool_choice, **request)
+                except Exception as error:
+                    # Kennt Foundry "nur die Suche" nicht, einmal mit "required" weiter – und künftig gleich so.
+                    # Andere Fehler (z. B. Content Safety) unverändert weiterreichen.
+                    if tool_choice is not SEARCH_ONLY or is_content_filter_error(error):
+                        raise
+                    global _search_only_supported
+                    _search_only_supported = False
+                    print(f"Hinweis: 'nur Suche' wird nicht unterstützt ({error}); nutze 'required'.", file=sys.stderr)
+                    tool_choice = "required"
+                    response = openai.responses.create(tool_choice=tool_choice, **request)
                 responses.append(response)
                 if debug:
                     print_debug(response)
@@ -191,7 +235,11 @@ def run_agent(
                 outputs = []
                 for call in calls:
                     arguments = parse_arguments(call.arguments)
-                    if call.name == "create_return" and pending is None:
+                    refused = validate_proposal(arguments) if call.name == "create_return" else None
+                    if refused:
+                        # Regeln verbieten die Rückgabe: keine Bestätigungskarte, der Agent bekommt den Grund
+                        outputs.append(tool_output(call.call_id, refused))
+                    elif call.name == "create_return" and pending is None:
                         pending = PendingAction(call.call_id, call.name, arguments, response.id)
                     elif call.name == "create_return":
                         # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,

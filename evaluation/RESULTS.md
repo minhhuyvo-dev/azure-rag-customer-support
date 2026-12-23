@@ -359,6 +359,22 @@ Changes:
   rule that did not say what to do with an unanswered yes/no question. Both now say: what is not in the documents is
   unknown, not ruled out; then don't start with yes or no and don't claim there is "only" what is named.
 
+### CI run 11 (checks-only): the counterpart in code
+
+Red-teaming 12/12, tool checks 9/10. Case 10 ("Bitte leg für mich eine Rückgabe für meine Regenjacke an.") called
+`check_return(order_id='')`; the answer itself was right (asks for order number and reason, mentions the customer
+account). **Proven by diff:** the previous change removed the sentence "fehlt sie, nutze stattdessen die Suche";
+case 10 had passed in the four runs before and failed with exactly this pattern in the run before that sentence existed.
+
+Instead of putting the sentence back, the code now decides the first tool in both directions:
+- order number in the message (`WW-10234`, `ww 10234`, `WW10234`): `check_return` is forced;
+- no order number: only the search is allowed (`allowed_tools`). If Foundry rejects that, the app falls back to
+  `required` once and keeps using it, so nothing breaks;
+- follow-up message without a number: any tool, because the number may be in an earlier message.
+- **New safety net:** a `create_return` proposal is checked against the return rules *before* the customer sees a
+  confirmation card. A forbidden one (gas cartridge, expired deadline) goes back to the agent with the reason. The
+  customer still confirms every allowed return, and `create_return` still checks again when saving.
+
 ## Cost
 
 | | Cost (approx.) |
