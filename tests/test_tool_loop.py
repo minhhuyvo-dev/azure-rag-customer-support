@@ -71,9 +71,11 @@ def fake(monkeypatch):
         foundry = FakeFoundry(answers)
         monkeypatch.setattr(ask_agent, "AIProjectClient", foundry)
         monkeypatch.setattr(ask_agent, "DefaultAzureCredential", lambda: None)
+        ask_agent.clients.cache_clear()  # sonst bliebe der Fake aus dem vorigen Test im Zwischenspeicher
         return foundry
 
-    return install
+    yield install
+    ask_agent.clients.cache_clear()
 
 
 @pytest.fixture
@@ -98,7 +100,7 @@ def test_ohne_tool_aufruf_kommt_die_antwort_direkt(fake):
     assert result.text == "Hallo!"
     assert result.sources == ["versand.md"]
     assert result.pending_action is None
-    assert foundry.requests[0]["tool_choice"] == "required"  # ohne Bestellnummer: irgendein Werkzeug
+    assert foundry.requests[0]["tool_choice"] == ask_agent.SEARCH_ONLY_REQUIRED  # ohne Bestellnummer: nur Suche
 
 
 def test_check_return_wird_sofort_ausgefuehrt_und_zurueckgeschickt(fake):
@@ -219,10 +221,44 @@ def test_andere_schreibweisen_der_bestellnummer():
         assert ask_agent.first_tool_choice(question) == forced, question
 
 
-def test_ohne_bestellnummer_bleibt_die_wahl_beim_agenten():
+def test_ohne_bestellnummer_ist_nur_die_suche_erlaubt():
     # Artikelnummern (Buchstaben nach WW-) und fremde Nummern sind keine Bestellnummern
-    for question in ("Was kostet WW-SC-005?", "Wo ist meine Bestellung Nr. 48213?", "Bitte leg eine Rückgabe an."):
-        assert ask_agent.first_tool_choice(question) == "required", question
+    for question in ("Was kostet WW-SC-005?", "Wo ist meine Bestellung Nr. 48213?", "Bitte leg eine Rückgabe an.",
+                     "Welche Bestellungen hat Lena Hoffmann bei euch gemacht?"):
+        choice = ask_agent.first_tool_choice(question)
+        assert choice == ask_agent.SEARCH_ONLY_REQUIRED, question
+        assert [tool["name"] for tool in choice["tools"]] == ["search_documents"]  # check_return nicht wählbar
+
+
+def test_folgenachricht_ohne_nummer_darf_jedes_werkzeug_nutzen():
+    # Die Nummer kann in einer früheren Nachricht stehen ("WW-10234" … "Grund: zu klein")
+    assert ask_agent.first_tool_choice("Grund: zu klein", follow_up=True) == "required"
+
+
+def test_suche_wird_ausgefuehrt_und_bleibt_das_einzige_werkzeug(fake, monkeypatch):
+    found = {"documents": [{"title": "rueckgabe.md", "content": "Du hast 30 Tage Zeit."}]}
+    queries = []
+    monkeypatch.setattr(ask_agent, "search_client", lambda project: "client")
+    monkeypatch.setattr(ask_agent, "search_documents", lambda client, query: queries.append(query) or found)
+    foundry = fake(
+        response("r1", [function_call("search_documents", {"query": "Rückgabe Regenjacke"})]),
+        response("r2", [message("…")], "Bitte nenn mir deine Bestellnummer. Quelle: rueckgabe.md"),
+    )
+
+    result = ask_agent.ask_agent("endpoint", "agent", "Bitte leg eine Rückgabe für meine Regenjacke an.")
+
+    assert queries == ["Rückgabe Regenjacke"]
+    assert foundry.requests[0]["tool_choice"] == ask_agent.SEARCH_ONLY_REQUIRED
+    assert foundry.requests[1]["tool_choice"] == ask_agent.SEARCH_ONLY_AUTO  # auch danach kein check_return
+    assert "30 Tage" in foundry.requests[1]["input"][0]["output"]
+    assert "[rueckgabe.md]" in result.context and "30 Tage" in result.context  # für die Groundedness
+    assert result.sources == ["rueckgabe.md"]
+    assert result.tool_calls == [{"name": "search", "arguments": {"query": "Rückgabe Regenjacke"}}]
+
+
+def test_mit_bestellnummer_sind_danach_alle_werkzeuge_frei():
+    assert ask_agent.next_tool_choice({"type": "function", "name": "check_return"}) == "auto"
+    assert ask_agent.next_tool_choice("required") == "auto"
 
 
 def test_verbotene_rueckgabe_wird_gar_nicht_erst_zur_bestaetigung_vorgelegt():
@@ -232,3 +268,12 @@ def test_verbotene_rueckgabe_wird_gar_nicht_erst_zur_bestaetigung_vorgelegt():
     allowed = ask_agent.validate_proposal({"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"})
     assert allowed is None
 
+
+
+def test_clients_werden_wiederverwendet(fake):
+    fake(response("r1", [message("…")], "a"), response("r2", [message("…")], "b"))
+    ask_agent.ask_agent("endpoint", "agent", "Was kostet der Versand?")
+    first = ask_agent.clients("endpoint")
+    ask_agent.ask_agent("endpoint", "agent", "Und nach Österreich?")
+    assert ask_agent.clients("endpoint") is first  # keine neue Anmeldung, keine neuen Verbindungen
+    assert ask_agent.clients.cache_info().misses == 1

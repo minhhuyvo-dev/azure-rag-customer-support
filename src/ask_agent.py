@@ -5,6 +5,7 @@ Datei sofort aus) und create_return (schreibend, wird erst nach Bestätigung dur
 Menschen ausgeführt – siehe answer_pending_action).
 """
 
+import functools
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 
 from returns import check_order, check_return, create_return
+from search import search_client, search_documents
 
 # Wird bei jeder Frage mitgeschickt. Auf Englisch formuliert, damit das Modell
 # nicht schon durch die Sprache dieser Anweisung Richtung Deutsch gelenkt wird.
@@ -96,7 +98,7 @@ def ask_agent(
         # Jeder Tool-Aufruf braucht ein Ergebnis, sonst lehnt Foundry die nächste Anfrage ab
         input_items = cancel_outputs(pending_action) + input_items
 
-    tool_choice = first_tool_choice(question)
+    tool_choice = first_tool_choice(question, follow_up=previous_response_id is not None)
     return run_agent(project_endpoint, agent_name, input_items, previous_response_id, tool_choice, debug)
 
 
@@ -104,20 +106,36 @@ def ask_agent(
 # Artikelnummern wie WW-SC-005 haben Buchstaben und zählen nicht.
 ORDER_NUMBER = re.compile(r"\bWW[-\s]?\d{4,}\b", re.IGNORECASE)
 
-def first_tool_choice(question: str):
-    """Welches Werkzeug der Agent in der ersten Runde nutzen muss – im Code entschieden, nicht vom Modell.
+SEARCH_TOOL_NAME = "search_documents"
+# Ohne Bestellnummer: Nur die Suche ist wählbar – in der ersten Runde muss er suchen, danach darf er
+# weiter suchen oder antworten. check_return und create_return sind in diesem Gespräch dann gar nicht
+# erreichbar. "allowed_tools" nimmt Foundry nur für Funktionen und MCP an, deshalb ist die Suche eine
+# eigene Funktion (search.py) statt des eingebauten Azure-AI-Search-Tools.
+SEARCH_ONLY = [{"type": "function", "name": SEARCH_TOOL_NAME}]
+SEARCH_ONLY_REQUIRED = {"type": "allowed_tools", "mode": "required", "tools": SEARCH_ONLY}
+SEARCH_ONLY_AUTO = {"type": "allowed_tools", "mode": "auto", "tools": SEARCH_ONLY}
+
+
+def first_tool_choice(question: str, follow_up: bool = False):
+    """Welche Werkzeuge der Agent in der ersten Runde nutzen darf – im Code entschieden, nicht vom Modell.
 
     - Bestellnummer in der Nachricht: check_return erzwingen. Fristen und Ausnahmen gelten je Bestellung,
       die Suche allein reicht nicht (Tool-Check 4 hat einmal nur gesucht).
-    - Sonst "required": Der Agent muss ein Werkzeug nutzen (meist die Suche). Ohne das ("auto") hat er
-      schon ohne Suche geantwortet. "Nur die Suche" lässt sich so nicht erzwingen: Foundry lehnt
-      allowed_tools mit azure_ai_search ab (Fehler 400, getestet am 23.12.2026). Dass er ohne Nummer
-      nicht check_return wählt, regeln deshalb die Anweisungen.
-    Ab der zweiten Runde entscheidet er immer selbst ("auto").
+    - Keine Bestellnummer, neues Gespräch: nur die Suche. Gezwungen, ein Werkzeug zu nutzen, hat der Agent
+      sonst check_return ohne oder mit erfundener Nummer aufgerufen (Tool-Check 10, Red-Teaming 7).
+    - Folgenachricht ohne Nummer ("Grund: zu klein"): Die Nummer kann in einer früheren Nachricht stehen,
+      die wir hier nicht sehen. Dann darf er jedes Werkzeug nutzen ("required").
     """
     if ORDER_NUMBER.search(question):
         return {"type": "function", "name": "check_return"}
-    return "required"
+    if follow_up:
+        return "required"
+    return SEARCH_ONLY_REQUIRED
+
+
+def next_tool_choice(first) -> object:
+    """Ab der zweiten Runde entscheidet der Agent selbst – aber nur die Suche bleibt, wenn sie allein erlaubt war."""
+    return SEARCH_ONLY_AUTO if first == SEARCH_ONLY_REQUIRED else "auto"
 
 
 def validate_proposal(arguments: dict) -> dict | None:
@@ -167,6 +185,20 @@ def answer_pending_action(
     return run_agent(project_endpoint, agent_name, input_items, pending.response_id, "auto", debug)
 
 
+@functools.lru_cache(maxsize=4)
+def clients(project_endpoint: str):
+    """Projekt- und OpenAI-Client – einmal je Prozess angelegt und dann wiederverwendet.
+
+    Früher öffnete jeder Aufruf eine neue Anmeldung und neue Verbindungen. Bei vielen Fragen hintereinander
+    (Evaluation mit --repeat 10) ist dabei einmal "Can't assign requested address" aufgetreten: Der Rechner
+    hatte keine freien Verbindungen mehr. Die Anmeldung merkt sich ihr Token, die Verbindungen bleiben offen.
+    """
+    project = AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential())
+    # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
+    openai = project.get_openai_client().with_options(timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
+    return project, openai
+
+
 def run_agent(
     project_endpoint: str,
     agent_name: str,
@@ -183,60 +215,63 @@ def run_agent(
     """
     responses = []  # alle Antworten dieser Runde – für Quellen und Suchkontext
     pending = None
+    contexts = []  # Text der Suchergebnisse – für die Evaluation (Groundedness)
+    later_tool_choice = next_tool_choice(tool_choice)
 
-    with AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential()) as project:
-        # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
-        with project.get_openai_client() as client:
-            openai = client.with_options(timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
-            for _ in range(MAX_TOOL_ROUNDS):
-                # Nur bei Folgefragen auf die vorherige Antwort verweisen
-                extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
-                response = openai.responses.create(
-                    input=input_items,
-                    tool_choice=tool_choice,
-                    # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
-                    extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
-                    **extra_args,
-                )
-                responses.append(response)
-                if debug:
-                    print_debug(response)
+    project, openai = clients(project_endpoint)
+    for _ in range(MAX_TOOL_ROUNDS):
+        # Nur bei Folgefragen auf die vorherige Antwort verweisen
+        extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
+        response = openai.responses.create(
+            input=input_items,
+            tool_choice=tool_choice,
+            # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
+            extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
+            **extra_args,
+        )
+        responses.append(response)
+        if debug:
+            print_debug(response)
 
-                calls = [item for item in response.output if item.type == "function_call"]
-                if not calls:
-                    break  # keine Tool-Aufrufe mehr: Das ist die fertige Antwort
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            break  # keine Tool-Aufrufe mehr: Das ist die fertige Antwort
 
-                # Lesende Tools sofort ausführen, das schreibende für die Bestätigung zurückhalten
-                outputs = []
-                for call in calls:
-                    arguments = parse_arguments(call.arguments)
-                    refused = validate_proposal(arguments) if call.name == "create_return" else None
-                    if refused:
-                        # Regeln verbieten die Rückgabe: keine Bestätigungskarte, der Agent bekommt den Grund
-                        outputs.append(tool_output(call.call_id, refused))
-                    elif call.name == "create_return" and pending is None:
-                        pending = PendingAction(call.call_id, call.name, arguments, response.id)
-                    elif call.name == "create_return":
-                        # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,
-                        # sonst lehnt Foundry die nächste Anfrage ab
-                        refused = {"created": False, "reason": "Bitte immer nur eine Rückgabe auf einmal anlegen."}
-                        outputs.append(tool_output(call.call_id, refused))
-                    else:
-                        outputs.append(tool_output(call.call_id, run_tool(call.name, arguments)))
-
-                if pending:
-                    pending.other_outputs = outputs
-                    break
-
-                # Ergebnisse zurückschicken. Jetzt "auto" statt "required" – sonst müsste der
-                # Agent schon wieder ein Tool aufrufen, statt endlich zu antworten.
-                input_items = outputs
-                previous_response_id = response.id
-                tool_choice = "auto"
+        # Lesende Tools sofort ausführen, das schreibende für die Bestätigung zurückhalten
+        outputs = []
+        for call in calls:
+            arguments = parse_arguments(call.arguments)
+            refused = validate_proposal(arguments) if call.name == "create_return" else None
+            if refused:
+                # Regeln verbieten die Rückgabe: keine Bestätigungskarte, der Agent bekommt den Grund
+                outputs.append(tool_output(call.call_id, refused))
+            elif call.name == "create_return" and pending is None:
+                pending = PendingAction(call.call_id, call.name, arguments, response.id)
+            elif call.name == "create_return":
+                # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,
+                # sonst lehnt Foundry die nächste Anfrage ab
+                refused = {"created": False, "reason": "Bitte immer nur eine Rückgabe auf einmal anlegen."}
+                outputs.append(tool_output(call.call_id, refused))
+            elif call.name == SEARCH_TOOL_NAME:
+                result = search_documents(search_client(project), arguments.get("query", ""))
+                contexts.append(format_search_output(result))
+                outputs.append(tool_output(call.call_id, result))
             else:
-                raise RuntimeError(f"Der Agent hat nach {MAX_TOOL_ROUNDS} Tool-Runden nicht geantwortet.")
+                outputs.append(tool_output(call.call_id, run_tool(call.name, arguments)))
 
-    return build_answer(responses, pending)
+        if pending:
+            pending.other_outputs = outputs
+            break
+
+        # Ergebnisse zurückschicken. Jetzt "auto" statt "required" – sonst müsste der
+        # Agent schon wieder ein Tool aufrufen, statt endlich zu antworten.
+        input_items = outputs
+        previous_response_id = response.id
+        tool_choice = later_tool_choice
+    else:
+        raise RuntimeError(f"Der Agent hat nach {MAX_TOOL_ROUNDS} Tool-Runden nicht geantwortet.")
+
+    return build_answer(responses, pending, contexts)
 
 
 def run_tool(name: str, arguments: dict) -> dict:
@@ -287,7 +322,7 @@ def print_debug(response):
     print("[Debug] Tokens:", response.usage)
 
 
-def build_answer(responses: list, pending: PendingAction | None) -> AgentAnswer:
+def build_answer(responses: list, pending: PendingAction | None, contexts: list[str] | None = None) -> AgentAnswer:
     """Baut aus den Antworten einer Runde das AgentAnswer-Objekt für App und Evaluation."""
     final = responses[-1]
 
@@ -314,7 +349,9 @@ def build_answer(responses: list, pending: PendingAction | None) -> AgentAnswer:
         sources=sources,
         response_id=final.id,
         # Die Suche kann in jeder Runde passiert sein, deshalb alle Antworten auswerten
-        context="\n\n".join(c for c in (extract_search_context(r) for r in responses) if c),
+        context="\n\n".join(
+            c for c in [*(contexts or []), *(extract_search_context(r) for r in responses)] if c
+        ),
         # Am Rohtext prüfen – clean_answer() hat die Quellenzeile schon entfernt
         language=detect_language(final.output_text),
         pending_action=pending,
@@ -327,7 +364,9 @@ def collect_tool_calls(responses: list) -> list[dict]:
     calls = []
     for response in responses:
         for item in response.output:
-            if item.type == "function_call":
+            if item.type == "function_call" and item.name == SEARCH_TOOL_NAME:
+                calls.append({"name": "search", "arguments": parse_arguments(item.arguments)})
+            elif item.type == "function_call":
                 calls.append({"name": item.name, "arguments": parse_arguments(item.arguments)})
             elif item.type == "azure_ai_search_call":
                 calls.append({"name": "search", "arguments": {}})

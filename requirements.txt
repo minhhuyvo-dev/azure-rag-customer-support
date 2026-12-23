@@ -4,6 +4,7 @@
 # Azure
 azure-ai-projects==2.10.0   # Foundry-Agent anlegen und aufrufen, Evaluations
 azure-identity==1.27.0      # Anmeldung über az login (DefaultAzureCredential)
+azure-search-documents==12.1.0 # Suche im AI-Search-Index (als Function Tool, src/search.py)
 azure-storage-blob==12.31.1 # Dokumente nach Blob Storage hochladen
 openai==3.45.0              # Responses- und Evals-Typen (über project.get_openai_client())
 

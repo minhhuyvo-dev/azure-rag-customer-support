@@ -272,7 +272,8 @@ Fill in your values in `.env`. The file is ignored by Git and holds no keys, onl
 |---|---|---|---|
 | You | Storage Blob Data Contributor | Storage account | Uploading documents |
 | You | Foundry User | Foundry resource or resource group | Creating and calling the agent, evaluations |
-| Managed identity of the Foundry resource / project | Search Index Data Contributor, Search Service Contributor | AI Search service | Agent searches the index |
+| You | Search Index Data Reader | AI Search service | The app runs the search tool (`src/search.py`) |
+| CI identity (`AZURE_CLIENT_ID` of the evaluation workflow) | Search Index Data Reader | AI Search service | Same, in the quality gate |
 
 AI Search must allow role-based access (API access control: *Role-based access control* or *Both*).
 
@@ -289,13 +290,16 @@ After changing a document, upload it again and run the indexer.
 
 ### 5. Create the agent
 
-In the Foundry project, add a connection to your AI Search service and put its name into `SEARCH_CONNECTION_NAME`. Then:
+In the Foundry project, add a connection to your AI Search service and put its name into `SEARCH_CONNECTION_NAME`.
+The app reads the search endpoint from this connection and queries the index itself (hybrid search, top 5).
+The search is a function tool instead of Foundry's built-in search tool, so the code can allow *only* the search
+when a message contains no order number: then the return tools cannot be called at all. Then:
 
 ```bash
 python src/create_agent.py
 ```
 
-Each run creates a new version of the same agent, with the search tool and the two return tools.
+Each run creates a new version of the same agent, with the search tool (`search_documents`) and the two return tools.
 
 ### 6. Run
 
