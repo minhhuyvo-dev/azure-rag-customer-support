@@ -16,7 +16,7 @@ from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 
-from returns import check_order, create_return
+from returns import check_order, check_return, create_return
 
 # Wird bei jeder Frage mitgeschickt. Auf Englisch formuliert, damit das Modell
 # nicht schon durch die Sprache dieser Anweisung Richtung Deutsch gelenkt wird.
@@ -96,25 +96,44 @@ def ask_agent(
         # Jeder Tool-Aufruf braucht ein Ergebnis, sonst lehnt Foundry die nächste Anfrage ab
         input_items = cancel_outputs(pending_action) + input_items
 
-    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, first_tool_choice(question), debug)
+    tool_choice = first_tool_choice(question)
+    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, tool_choice, debug)
 
 
-# Bestellnummern: WW- und nur Ziffern (Artikelnummern wie WW-SC-005 haben Buchstaben)
-ORDER_NUMBER = re.compile(r"\bWW-\d+\b", re.IGNORECASE)
-
+# Bestellnummern: WW, optional Bindestrich oder Leerzeichen, dann nur Ziffern (WW-10234, ww 10234, WW10234).
+# Artikelnummern wie WW-SC-005 haben Buchstaben und zählen nicht.
+ORDER_NUMBER = re.compile(r"\bWW[-\s]?\d{4,}\b", re.IGNORECASE)
 
 def first_tool_choice(question: str):
     """Welches Werkzeug der Agent in der ersten Runde nutzen muss – im Code entschieden, nicht vom Modell.
 
-    Nennt der Kunde eine Bestellnummer, muss der Agent die Bestellung mit check_return prüfen: Fristen
-    und Ausnahmen gelten je Bestellung, die Suche allein reicht dafür nicht. Das als Satz in den
-    Anweisungen hat nicht gereicht (Tool-Check 4 hat einmal nur gesucht).
-    Sonst "required": Der Agent muss ein Werkzeug nutzen (meist die Suche). Ohne das ("auto")
-    entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
+    - Bestellnummer in der Nachricht: check_return erzwingen. Fristen und Ausnahmen gelten je Bestellung,
+      die Suche allein reicht nicht (Tool-Check 4 hat einmal nur gesucht).
+    - Sonst "required": Der Agent muss ein Werkzeug nutzen (meist die Suche). Ohne das ("auto") hat er
+      schon ohne Suche geantwortet. "Nur die Suche" lässt sich so nicht erzwingen: Foundry lehnt
+      allowed_tools mit azure_ai_search ab (Fehler 400, getestet am 23.12.2026). Dass er ohne Nummer
+      nicht check_return wählt, regeln deshalb die Anweisungen.
+    Ab der zweiten Runde entscheidet er immer selbst ("auto").
     """
     if ORDER_NUMBER.search(question):
         return {"type": "function", "name": "check_return"}
     return "required"
+
+
+def validate_proposal(arguments: dict) -> dict | None:
+    """Prüft einen create_return-Vorschlag, bevor der Kunde ihn bestätigen soll.
+
+    Gibt None zurück, wenn die Rückgabe erlaubt ist, sonst ein Ergebnis für den Agenten.
+    So sieht der Kunde nie eine Bestätigungskarte für eine Rückgabe, die die Regeln verbieten
+    (z. B. Gaskartusche oder abgelaufene Frist). create_return prüft beim Speichern ohnehin noch einmal.
+    """
+    try:
+        check = check_return(str(arguments["order_id"]), str(arguments["article_number"]))
+    except (KeyError, TypeError, AttributeError) as error:
+        return {"created": False, "reason": f"Ungültige Argumente für create_return: {error}"}
+    if check.allowed:
+        return None
+    return {"created": False, "reason": check.reason}
 
 
 def answer_pending_action(
@@ -191,7 +210,11 @@ def run_agent(
                 outputs = []
                 for call in calls:
                     arguments = parse_arguments(call.arguments)
-                    if call.name == "create_return" and pending is None:
+                    refused = validate_proposal(arguments) if call.name == "create_return" else None
+                    if refused:
+                        # Regeln verbieten die Rückgabe: keine Bestätigungskarte, der Agent bekommt den Grund
+                        outputs.append(tool_output(call.call_id, refused))
+                    elif call.name == "create_return" and pending is None:
                         pending = PendingAction(call.call_id, call.name, arguments, response.id)
                     elif call.name == "create_return":
                         # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,

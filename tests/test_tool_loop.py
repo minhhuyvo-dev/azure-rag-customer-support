@@ -98,7 +98,7 @@ def test_ohne_tool_aufruf_kommt_die_antwort_direkt(fake):
     assert result.text == "Hallo!"
     assert result.sources == ["versand.md"]
     assert result.pending_action is None
-    assert foundry.requests[0]["tool_choice"] == "required"
+    assert foundry.requests[0]["tool_choice"] == "required"  # ohne Bestellnummer: irgendein Werkzeug
 
 
 def test_check_return_wird_sofort_ausgefuehrt_und_zurueckgeschickt(fake):
@@ -213,7 +213,22 @@ def test_mit_bestellnummer_muss_der_agent_die_bestellung_pruefen():
     assert ask_agent.first_tool_choice("rückgabe für ww-10234 bitte") == forced
 
 
+def test_andere_schreibweisen_der_bestellnummer():
+    forced = {"type": "function", "name": "check_return"}
+    for question in ("Rückgabe für WW10234", "rückgabe ww 10234"):
+        assert ask_agent.first_tool_choice(question) == forced, question
+
+
 def test_ohne_bestellnummer_bleibt_die_wahl_beim_agenten():
     # Artikelnummern (Buchstaben nach WW-) und fremde Nummern sind keine Bestellnummern
-    for question in ("Was kostet WW-SC-005?", "Wo ist meine Bestellung Nr. 48213?", "Wie baue ich mein Zelt auf?"):
+    for question in ("Was kostet WW-SC-005?", "Wo ist meine Bestellung Nr. 48213?", "Bitte leg eine Rückgabe an."):
         assert ask_agent.first_tool_choice(question) == "required", question
+
+
+def test_verbotene_rueckgabe_wird_gar_nicht_erst_zur_bestaetigung_vorgelegt():
+    # Gaskartusche ist von der Rückgabe ausgeschlossen (Gefahrgut)
+    refused = ask_agent.validate_proposal({"order_id": "WW-10227", "article_number": "WW-KO-230", "reason": "test"})
+    assert refused["created"] is False and refused["reason"]
+    allowed = ask_agent.validate_proposal({"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"})
+    assert allowed is None
+
