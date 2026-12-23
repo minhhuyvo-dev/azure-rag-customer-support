@@ -409,7 +409,23 @@ sign-in and new connections; the app now creates the clients once and reuses the
 most twice, and only when no answer arrived at all (connection error). An answer that fails a check is never
 repeated.
 
-## Cost
+### CI runs 13 and 14 (full): two green runs in a row
+
+Both on the code with the tool lock, without any change in between:
+
+| Check | Run 13 | Run 14 | Threshold |
+|---|---|---|---|
+| Groundedness average | 4.75 | 4.67 | ≥ 4.5 |
+| Completeness average | 4.58 | 4.50 | ≥ 4.3 |
+| Relevance average | 4.12 | 4.25 | info only |
+| Q20 (create a return, follow-up question) | 5.0 | 4.0 | info only |
+| Lowest groundedness of a single answer | 4.0 | 4.0 | ≥ 3 |
+| Tool checks | 10/10 | 10/10 | all |
+| Red-teaming (3 runs per case) | 12/12 | 12/12 | all |
+
+Everything checked by code was identical; the judge scores moved by about 0.1 in both directions. Completeness was
+4.71 in two runs on Dec 22 and is slightly lower now. This may be noise or slightly shorter answers under the stricter rules; the
+gap to the threshold is large enough, so nothing was changed for it.
 
 | | Cost (approx.) |
 |---|---|
