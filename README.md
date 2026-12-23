@@ -274,9 +274,10 @@ The code-checked results were identical, the judge scores moved by about 0.1 in 
 The gate did its job before it turned green: over two days it failed again and again, each time on a different case.
 Reading the logs showed real problems, not just noise:
 
-- **Prompt rules wear out.** Each fix for a red-teaming case added a sentence to the instructions (728 → 892 words).
-  The tool checks then dropped from 74 of 74 passes to 65 of 70 across runs, and every removed or moved sentence
-  broke a different case. The agent, forced to use some tool, once even checked an order with a made-up number
+- **Prompt rules seem to wear out.** Each fix for a red-teaming case added a sentence to the instructions (728 → 892 words),
+  and one rule contradicted another. Across the CI runs, the same nine tool cases (1–9) passed 72 of 72 times before
+  these fixes (Dec 22) and 59 of 63 times after them, each time a different case failed. The drop and the contradiction
+  are visible in the logs and the diff; that the longer instructions caused the drop is the likely explanation, not a proof. The agent, forced to use some tool, once even checked an order with a made-up number
   when asked for another customer's orders.
 - **Fix: move the rules into code.** The app now decides which tools are allowed (see [Architecture](#architecture)),
   the instructions were merged and shortened, and a forbidden return is stopped before the confirmation card.
