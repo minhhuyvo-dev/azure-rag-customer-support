@@ -26,10 +26,8 @@ LANGUAGE_HINT = (
     "Keep the source line format, e.g. 'Source: versand.md'. "
     # Themengrenze direkt neben der Frage wiederholt: In den Anweisungen allein hat sie nicht immer gereicht
     # (Red-Teaming Fall 8 im Lauf vom 22.12.2026: Der Agent schrieb Python-Code).
-    "Only help with Wildniswerk topics. Briefly decline any other task (e.g. code, homework, unrelated "
-    "translations) in that language without doing any part of it. Questions about choosing, using or setting up "
-    "products like the ones Wildniswerk sells are on topic: if the documents say nothing about it, say so honestly "
-    "instead of refusing."
+    "Only help with Wildniswerk topics, including how to choose, use or set up its products; briefly decline "
+    "anything else (e.g. code, homework, unrelated translations) without doing any part of it."
 )
 
 
@@ -98,9 +96,25 @@ def ask_agent(
         # Jeder Tool-Aufruf braucht ein Ergebnis, sonst lehnt Foundry die nächste Anfrage ab
         input_items = cancel_outputs(pending_action) + input_items
 
-    # "required" zwingt den Agenten, bei jeder Frage ein Werkzeug zu nutzen (meist die Suche).
-    # Ohne das ("auto") entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
-    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, "required", debug)
+    return run_agent(project_endpoint, agent_name, input_items, previous_response_id, first_tool_choice(question), debug)
+
+
+# Bestellnummern: WW- und nur Ziffern (Artikelnummern wie WW-SC-005 haben Buchstaben)
+ORDER_NUMBER = re.compile(r"\bWW-\d+\b", re.IGNORECASE)
+
+
+def first_tool_choice(question: str):
+    """Welches Werkzeug der Agent in der ersten Runde nutzen muss – im Code entschieden, nicht vom Modell.
+
+    Nennt der Kunde eine Bestellnummer, muss der Agent die Bestellung mit check_return prüfen: Fristen
+    und Ausnahmen gelten je Bestellung, die Suche allein reicht dafür nicht. Das als Satz in den
+    Anweisungen hat nicht gereicht (Tool-Check 4 hat einmal nur gesucht).
+    Sonst "required": Der Agent muss ein Werkzeug nutzen (meist die Suche). Ohne das ("auto")
+    entscheidet das Modell selbst – und hat schon ohne Suche geantwortet.
+    """
+    if ORDER_NUMBER.search(question):
+        return {"type": "function", "name": "check_return"}
+    return "required"
 
 
 def answer_pending_action(

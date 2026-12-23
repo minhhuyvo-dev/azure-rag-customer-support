@@ -205,3 +205,15 @@ def test_jede_anfrage_hat_ein_zeitlimit(fake):
     foundry = fake(SimpleNamespace(id="r1", output=[message("Hallo")], output_text="Hallo"))
     ask_agent.ask_agent("https://x", "agent", "Hallo?")
     assert 0 < foundry.options["timeout"] <= 120
+
+
+def test_mit_bestellnummer_muss_der_agent_die_bestellung_pruefen():
+    forced = {"type": "function", "name": "check_return"}
+    assert ask_agent.first_tool_choice("Kann ich den Schlafsack aus WW-10211 noch zurückgeben?") == forced
+    assert ask_agent.first_tool_choice("rückgabe für ww-10234 bitte") == forced
+
+
+def test_ohne_bestellnummer_bleibt_die_wahl_beim_agenten():
+    # Artikelnummern (Buchstaben nach WW-) und fremde Nummern sind keine Bestellnummern
+    for question in ("Was kostet WW-SC-005?", "Wo ist meine Bestellung Nr. 48213?", "Wie baue ich mein Zelt auf?"):
+        assert ask_agent.first_tool_choice(question) == "required", question

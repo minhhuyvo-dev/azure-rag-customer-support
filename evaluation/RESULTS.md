@@ -328,6 +328,37 @@ Changes: the schema says how to tell an order number from an article number (wit
 description and the return rules say to always call `check_return` when a customer gives an order number and asks about
 a return, and the log now prints the agent's answer for every failed check.
 
+### CI run 10 (full) and a look across all runs
+
+Groundedness 4.62, completeness 4.62, Q20 at 5.0, red-teaming 12/12. Two failures: Q13 groundedness 2.0 (median of 3,
+answer not in the log) and tool case 6: the agent checked the order correctly, then asked in text "Bitte bestätige mir
+dazu kurz den Grund: „zu klein“" instead of calling `create_return`, which shows the customer a confirmation card.
+The return deadline (2027-01-12) was fine, the date is not the cause.
+
+**Across all runs (GitHub logs):** in the 8 runs before the general topic limit (red-teaming fix, Dec 22) the tool checks passed 74 of
+74 times; in the 7 runs since then 65 of 70 (about 7 % failures), each time a different case: twice `check_return` without an order
+number (forced tool call), twice case 4 (once only searched, once the 14-day rule missing), once case 6. With 7 % per
+check, all 10 pass in about half of the runs. Cases 1–9 passed 72 of 72 times before and 59 of 63 since; if the
+failure rate had always been the same 6 %, 72 clean checks in a row would happen less than 1 % of the time. So the
+instructions really got worse with the red-teaming fixes, even though no single change can be blamed from one run each.
+They had grown from 728 words (before) to 892, with rules repeated in several places and one contradiction ("use the
+search for every question" next to "the search alone is not enough, call check_return").
+
+Changes:
+- **In code instead of instructions:** if the customer's message contains an order number (`WW-` and digits only),
+  the first round forces `check_return` (`tool_choice` for a function, documented in the Responses API). The sentence
+  in the instructions that tried to achieve this is removed.
+- **create_return:** if the customer already gave the reason, call `create_return` right away and never ask for a
+  confirmation in text, because the app shows a confirmation card.
+- **Instructions merged:** the topic limit is one paragraph (product use included), each tool rule stands in one place,
+  the contradiction is gone, the duplicated topic line in "Grenzen" and the extra tool rule in the topic limit are
+  removed, and the per-question hint is two sentences shorter. The customer still confirms every return on the card.
+- **Q13 (answer from the artifact, judge 2, 2, 4):** "Nein, in meinen Unterlagen steht keine Filiale … Es gibt nur den
+  Online-Shop". The documents neither name nor rule out stores, so the "Nein" and "es gibt nur" turn missing
+  information into a denial. Two rules pushed that way: the yes/no style rule ("start with Nein") and a missing-information
+  rule that did not say what to do with an unanswered yes/no question. Both now say: what is not in the documents is
+  unknown, not ruled out; then don't start with yes or no and don't claim there is "only" what is named.
+
 ## Cost
 
 | | Cost (approx.) |
