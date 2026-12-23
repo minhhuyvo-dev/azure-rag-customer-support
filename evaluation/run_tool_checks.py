@@ -245,6 +245,9 @@ def main():
                     print(f"         Tools: {format_tool_calls(attempt['tool_calls'])}")
                 for failure in attempt["failures"]:
                     print(f"         - {failure}")
+                if attempt["failures"] and attempt["response"]:
+                    # Bei einem Fehler die Antwort mit ins Log, damit man die Ursache ohne Artefakt sieht
+                    print(f"         Antwort: {attempt['response'][:400]!r}")
 
             row = {"id": case["id"], "category": case["category"], "query": case["query"], **combine_attempts(attempts)}
             passed += row["passed"]

@@ -310,6 +310,24 @@ fail the gate on its own. The three rounds run at the same time, so the run take
 cost: about 20 ct more per full run (48 extra judge calls); the evaluation step limit is now 20 minutes, the job
 limit 70.
 
+### CI run 9 (full): everything green except one tool check
+
+Groundedness 4.79, completeness 4.62, relevance 4.25, worst single answer 4.0, Q20 at 5.0, red-teaming 12/12 (3 runs
+each). The whole run took 15 minutes. Only tool case 4 failed ("Kann ich den Schlafsack aus WW-10211 noch
+zurückgeben?").
+
+- **Proven (log):** the agent only searched and did not call `check_return`, so the 14-day sale rule for this order was
+  missing from the answer. In the three runs before, it called `check_return(order_id='WW-10211')` directly.
+- **Proven (diff):** run 8's fix removed every hint of what an order number looks like from the tool schema, so that
+  the agent stops quoting a format to customers. Article numbers in the documents also start with `WW-`
+  (e.g. `WW-SC-005`), so without a hint the number is ambiguous. The tool description also only said when *not* to
+  call it.
+- **Not proven:** that this is the cause and not chance; it is one failure in one run.
+
+Changes: the schema says how to tell an order number from an article number (without an example number), the tool
+description and the return rules say to always call `check_return` when a customer gives an order number and asks about
+a return, and the log now prints the agent's answer for every failed check.
+
 ## Cost
 
 | | Cost (approx.) |
