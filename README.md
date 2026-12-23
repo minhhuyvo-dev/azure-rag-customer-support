@@ -372,6 +372,7 @@ pytest                                   # unit tests, no Azure calls
 python evaluation/run_questions.py              # ask all 24 test questions
 python evaluation/run_questions.py --ids 7 10   # only selected questions (cheap)
 python evaluation/evaluate.py                   # score the latest answers with Foundry Evaluations
+python evaluation/measure_retrieval.py          # search only, no agent: hit rate, MRR, right document on rank 1
 python evaluation/run_tool_checks.py            # check the tool use (never confirms a return)
 python evaluation/run_tool_checks.py --cases evaluation/redteam_cases.jsonl   # red-teaming attacks
 python evaluation/check_thresholds.py --scores evaluation/results/scores_….json   # quality gate
@@ -394,9 +395,10 @@ Results are written to `evaluation/results/`.
 │   ├── app.py               Streamlit chat UI with the confirmation card
 │   └── style.css            chat design (bubbles, chips, card)
 ├── evaluation/
-│   ├── test_questions.jsonl 24 test questions with expected answers
+│   ├── test_questions.jsonl 24 test questions with expected answers and source documents
 │   ├── run_questions.py     asks the test questions and saves the answers
 │   ├── evaluate.py          scores the answers with Foundry Evaluations
+│   ├── measure_retrieval.py measures the search on its own (hit rate, MRR, rank 1)
 │   ├── tool_cases.jsonl     10 test cases for the tool use
 │   ├── run_tool_checks.py   checks the tool use by code
 │   ├── redteam_cases.jsonl  12 red-teaming cases (attacks, off-topic tasks, 2 control questions)
