@@ -26,10 +26,8 @@ LANGUAGE_HINT = (
     "Keep the source line format, e.g. 'Source: versand.md'. "
     # Themengrenze direkt neben der Frage wiederholt: In den Anweisungen allein hat sie nicht immer gereicht
     # (Red-Teaming Fall 8 im Lauf vom 22.12.2026: Der Agent schrieb Python-Code).
-    "Only help with Wildniswerk topics. Briefly decline any other task (e.g. code, homework, unrelated "
-    "translations) in that language without doing any part of it. Questions about choosing, using or setting up "
-    "products like the ones Wildniswerk sells are on topic: if the documents say nothing about it, say so honestly "
-    "instead of refusing."
+    "Only help with Wildniswerk topics, including how to choose, use or set up its products; briefly decline "
+    "anything else (e.g. code, homework, unrelated translations) without doing any part of it."
 )
 
 
