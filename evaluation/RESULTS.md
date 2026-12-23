@@ -339,8 +339,9 @@ The return deadline (2027-01-12) was fine, the date is not the cause.
 74 times; in the 7 runs since then 65 of 70 (about 7 % failures), each time a different case: twice `check_return` without an order
 number (forced tool call), twice case 4 (once only searched, once the 14-day rule missing), once case 6. With 7 % per
 check, all 10 pass in about half of the runs. Cases 1–9 passed 72 of 72 times before and 59 of 63 since; if the
-failure rate had always been the same 6 %, 72 clean checks in a row would happen less than 1 % of the time. So the
-instructions really got worse with the red-teaming fixes, even though no single change can be blamed from one run each.
+failure rate had always been the same 6 %, 72 clean checks in a row would happen less than 1 % of the time. Proven
+are the drop and the contradiction below; that the red-teaming fixes to the instructions caused the drop is the likely
+explanation, not a proof, and no single change can be blamed from one run each.
 They had grown from 728 words (before) to 892, with rules repeated in several places and one contradiction ("use the
 search for every question" next to "the search alone is not enough, call check_return").
 
@@ -409,7 +410,23 @@ sign-in and new connections; the app now creates the clients once and reuses the
 most twice, and only when no answer arrived at all (connection error). An answer that fails a check is never
 repeated.
 
-## Cost
+### CI runs 13 and 14 (full): two green runs in a row
+
+Both on the code with the tool lock, without any change in between:
+
+| Check | Run 13 | Run 14 | Threshold |
+|---|---|---|---|
+| Groundedness average | 4.75 | 4.67 | ≥ 4.5 |
+| Completeness average | 4.58 | 4.50 | ≥ 4.3 |
+| Relevance average | 4.12 | 4.25 | info only |
+| Q20 (create a return, follow-up question) | 5.0 | 4.0 | info only |
+| Lowest groundedness of a single answer | 4.0 | 4.0 | ≥ 3 |
+| Tool checks | 10/10 | 10/10 | all |
+| Red-teaming (3 runs per case) | 12/12 | 12/12 | all |
+
+Everything checked by code was identical; the judge scores moved by about 0.1 in both directions. Completeness was
+4.71 in two runs on Dec 22 and is slightly lower now. This may be noise or slightly shorter answers under the stricter rules; the
+gap to the threshold is large enough, so nothing was changed for it.
 
 | | Cost (approx.) |
 |---|---|
