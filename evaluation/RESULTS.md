@@ -98,6 +98,46 @@ so to it an honest "this is not in my documents" looks like a non-answer.
 **4. The judge is lenient and noisy.** Averages near 5 and ±1 point variation for unchanged answers mean that a
 single run cannot prove small improvements. Reading the answers was more informative than the averages.
 
+## Search quality (retrieval)
+
+The evaluators above only see the finished answer. [measure_retrieval.py](measure_retrieval.py) runs just the search,
+with the same function as the app (hybrid search, top 5), and compares the returned chunks with the expected sources
+in [test_questions.jsonl](test_questions.jsonl). Questions 13, 21 and 22 have no matching document and do not count.
+
+Run on Dec 23, 2026:
+
+| Metric | Result |
+|---|---|
+| Right document on rank 1 | 18/21 (86 %) |
+| MRR | 0.91 |
+| Hit rate (top 5) | 21/21 (100 %) |
+| All needed documents found (questions 6, 7, 16) | 2/3 (67 %) |
+
+The questions with a weakness:
+
+| Question | Expected | Returned chunks, best first | Problem |
+|---|---|---|---|
+| 7 (exchange a jacket, Austria) | `rueckgabe.md`, `versand.md`, `produkte.md` | rueckgabe, produkte, rueckgabe, garantie, produkte | `versand.md` missing |
+| 9 (headlamp battery, warranty) | `garantie.md` | produkte, produkte, garantie, kontakt, rueckgabe | rank 3 |
+| 12 (pay by invoice, Switzerland) | `zahlung.md` | rueckgabe, versand, zahlung, kontakt, rueckgabe | rank 3 |
+| 23 (torn backpack seam) | `garantie.md` | produkte, garantie, rueckgabe, rueckgabe, produkte | rank 2 |
+
+- **Questions 9 and 23** name a product, which probably pulls the product catalog to the top. The warranty document is
+  still among the 5 chunks, so the agent can use it.
+- **Question 7** is the same gap as in runs 1 and 4: `versand.md` with the free-shipping threshold is not retrieved.
+  Here it is missing even with the literal question, so the agent's own search query is not the only cause.
+
+**How to read the numbers:**
+
+- The index is very small (6 short documents, 5 returned chunks), so a hit rate near 100 % is almost automatic.
+  Rank 1 and MRR say more.
+- The script searches with the literal question (for follow-up question 16 with the earlier question in front). In the
+  app the agent writes its own search query, so its results can differ.
+- It checks the document, not whether the right chunk of it was found.
+- "All needed documents found" rests on only 3 questions; one question changes it by 33 points.
+- Before the run, `produkte.md` was removed from the expected sources of questions 8 and 9, because `garantie.md` alone
+  contains the full answer. With the old label, question 9 would have counted as rank 1 (19/21, MRR 0.94).
+
 ## Tool checks (Phase 7)
 
 Since Phase 7 the agent has two function tools: `check_return` (read-only, runs automatically) and

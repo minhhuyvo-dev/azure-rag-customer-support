@@ -209,6 +209,28 @@ individual answers. Key findings:
   by one line in the product document.
 - **Relevance penalizes correct refusals,** because the relevance judge does not see the documents.
 
+### Search quality
+
+The scores above rate the finished answer. [measure_retrieval.py](evaluation/measure_retrieval.py) measures the search
+on its own: it runs the app's search function for every test question that has a matching document (21 of 24) and
+compares the 5 returned chunks with the expected source documents. No agent and no LLM judge are involved.
+
+| Metric | Result (Dec 23, 2026) | Meaning |
+|---|---|---|
+| Right document on rank 1 | 18/21 (86 %) | the top chunk comes from an expected document |
+| MRR | 0.91 | average of 1/rank of the first chunk from an expected document |
+| Hit rate (top 5) | 21/21 (100 %) | at least one expected document is among the 5 chunks |
+| All needed documents found | 2/3 (67 %) | only the 3 questions that need several documents |
+
+- **The hit rate says little here:** with 6 short documents and 5 returned chunks, a hit is almost automatic.
+  Rank 1 and MRR are more meaningful.
+- **Weak spots:** questions 9 and 12 have the right document only on rank 3, question 23 on rank 2. For question 7
+  (exchange from Austria) `versand.md` with the free-shipping threshold is missing.
+- **Limits:** the script searches with the literal question, while in the app the agent writes its own search query.
+  It checks the document, not the exact chunk. This is one run, and "all needed documents" rests on only 3 questions.
+
+Details per question: [RESULTS.md](evaluation/RESULTS.md#search-quality-retrieval)
+
 ### Tool checks
 
 The Foundry evaluators rate answer text, so the tool use is checked by code: 10 cases (allowed, expired and excluded
