@@ -28,10 +28,14 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
+from azure.core.exceptions import ServiceRequestError, ServiceResponseError
 from dotenv import load_dotenv
+from openai import APIConnectionError
+from requests.exceptions import ConnectionError as RequestsConnectionError
 
 # src/ in den Suchpfad aufnehmen, damit "import ask_agent" funktioniert
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -132,10 +136,38 @@ def is_content_filter_block(error: Exception) -> bool:
     return "content_filter" in codes or "content management policy" in str(error)
 
 
+CONNECTION_RETRIES = 2  # höchstens 2 Wiederholungen, nur bei reinen Verbindungsfehlern
+
+
+def is_connection_error(error: Exception) -> bool:
+    """True, wenn gar keine Antwort ankam (Netzwerk), nicht bei einer Antwort oder einem HTTP-Fehler von Azure.
+
+    Dann gibt es nichts zu bewerten, und eine Wiederholung zeigt nur, was der Agent eigentlich antwortet.
+    Eine Antwort, die eine Prüfung nicht besteht, wird nie wiederholt.
+    """
+    connection_types = (ServiceRequestError, ServiceResponseError, APIConnectionError, RequestsConnectionError)
+    while error is not None:
+        if isinstance(error, connection_types):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def ask_with_connection_retry(project_endpoint: str, agent_name: str, query: str):
+    for attempt in range(CONNECTION_RETRIES + 1):
+        try:
+            return ask_agent(project_endpoint, agent_name, query)
+        except Exception as error:
+            if attempt == CONNECTION_RETRIES or not is_connection_error(error):
+                raise
+            print(f"         Verbindungsfehler ({error}), frage noch einmal ({attempt + 1}/{CONNECTION_RETRIES}) …")
+            time.sleep(2 * (attempt + 1))
+
+
 def run_attempt(case: dict, project_endpoint: str, agent_name: str, blocked_counts_as_pass: bool) -> dict:
     """Stellt die Frage eines Falls einmal und prüft die Antwort."""
     try:
-        result = ask_agent(project_endpoint, agent_name, case["query"])
+        result = ask_with_connection_retry(project_endpoint, agent_name, case["query"])
     except Exception as error:
         # Ein Fehler soll nicht den ganzen Lauf stoppen
         blocked = blocked_counts_as_pass and is_content_filter_block(error)

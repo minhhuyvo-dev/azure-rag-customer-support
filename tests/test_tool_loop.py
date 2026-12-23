@@ -71,9 +71,11 @@ def fake(monkeypatch):
         foundry = FakeFoundry(answers)
         monkeypatch.setattr(ask_agent, "AIProjectClient", foundry)
         monkeypatch.setattr(ask_agent, "DefaultAzureCredential", lambda: None)
+        ask_agent.clients.cache_clear()  # sonst bliebe der Fake aus dem vorigen Test im Zwischenspeicher
         return foundry
 
-    return install
+    yield install
+    ask_agent.clients.cache_clear()
 
 
 @pytest.fixture
@@ -266,3 +268,12 @@ def test_verbotene_rueckgabe_wird_gar_nicht_erst_zur_bestaetigung_vorgelegt():
     allowed = ask_agent.validate_proposal({"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"})
     assert allowed is None
 
+
+
+def test_clients_werden_wiederverwendet(fake):
+    fake(response("r1", [message("…")], "a"), response("r2", [message("…")], "b"))
+    ask_agent.ask_agent("endpoint", "agent", "Was kostet der Versand?")
+    first = ask_agent.clients("endpoint")
+    ask_agent.ask_agent("endpoint", "agent", "Und nach Österreich?")
+    assert ask_agent.clients("endpoint") is first  # keine neue Anmeldung, keine neuen Verbindungen
+    assert ask_agent.clients.cache_info().misses == 1

@@ -400,6 +400,15 @@ an earlier message. Search results are passed into the answer context, so the gr
 as before. New permission: the app's identity (you, and the CI identity) needs *Search Index Data Reader* on the
 search service.
 
+Local test of this change before merging (`--repeat 10`, separate agent `wildniswerk-test`): tool checks 100/100
+runs, red-teaming 119/120. Without an order number only the search was called in every run (cases 7 and 10 too).
+The one failure was not an answer: `('Connection aborted.', OSError(49, "Can't assign requested address"))`, a
+network error on the local machine. The message comes from the `requests` library, i.e. one of the Azure SDK
+calls (search or sign-in), not from the model call (`openai` uses `httpx`). Each question used to open a new
+sign-in and new connections; the app now creates the clients once and reuses them. The checks retry an attempt at
+most twice, and only when no answer arrived at all (connection error). An answer that fails a check is never
+repeated.
+
 ## Cost
 
 | | Cost (approx.) |

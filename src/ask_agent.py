@@ -5,6 +5,7 @@ Datei sofort aus) und create_return (schreibend, wird erst nach Bestätigung dur
 Menschen ausgeführt – siehe answer_pending_action).
 """
 
+import functools
 import json
 import os
 import re
@@ -184,6 +185,20 @@ def answer_pending_action(
     return run_agent(project_endpoint, agent_name, input_items, pending.response_id, "auto", debug)
 
 
+@functools.lru_cache(maxsize=4)
+def clients(project_endpoint: str):
+    """Projekt- und OpenAI-Client – einmal je Prozess angelegt und dann wiederverwendet.
+
+    Früher öffnete jeder Aufruf eine neue Anmeldung und neue Verbindungen. Bei vielen Fragen hintereinander
+    (Evaluation mit --repeat 10) ist dabei einmal "Can't assign requested address" aufgetreten: Der Rechner
+    hatte keine freien Verbindungen mehr. Die Anmeldung merkt sich ihr Token, die Verbindungen bleiben offen.
+    """
+    project = AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential())
+    # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
+    openai = project.get_openai_client().with_options(timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
+    return project, openai
+
+
 def run_agent(
     project_endpoint: str,
     agent_name: str,
@@ -203,61 +218,58 @@ def run_agent(
     contexts = []  # Text der Suchergebnisse – für die Evaluation (Groundedness)
     later_tool_choice = next_tool_choice(tool_choice)
 
-    with AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential()) as project:
-        # OpenAI-kompatibler Client, der automatisch per az login authentifiziert
-        with project.get_openai_client() as client:
-            openai = client.with_options(timeout=REQUEST_TIMEOUT_SECONDS, max_retries=2)
-            for _ in range(MAX_TOOL_ROUNDS):
-                # Nur bei Folgefragen auf die vorherige Antwort verweisen
-                extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
-                response = openai.responses.create(
-                    input=input_items,
-                    tool_choice=tool_choice,
-                    # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
-                    extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
-                    **extra_args,
-                )
-                responses.append(response)
-                if debug:
-                    print_debug(response)
+    project, openai = clients(project_endpoint)
+    for _ in range(MAX_TOOL_ROUNDS):
+        # Nur bei Folgefragen auf die vorherige Antwort verweisen
+        extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
+        response = openai.responses.create(
+            input=input_items,
+            tool_choice=tool_choice,
+            # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
+            extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
+            **extra_args,
+        )
+        responses.append(response)
+        if debug:
+            print_debug(response)
 
-                calls = [item for item in response.output if item.type == "function_call"]
-                if not calls:
-                    break  # keine Tool-Aufrufe mehr: Das ist die fertige Antwort
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            break  # keine Tool-Aufrufe mehr: Das ist die fertige Antwort
 
-                # Lesende Tools sofort ausführen, das schreibende für die Bestätigung zurückhalten
-                outputs = []
-                for call in calls:
-                    arguments = parse_arguments(call.arguments)
-                    refused = validate_proposal(arguments) if call.name == "create_return" else None
-                    if refused:
-                        # Regeln verbieten die Rückgabe: keine Bestätigungskarte, der Agent bekommt den Grund
-                        outputs.append(tool_output(call.call_id, refused))
-                    elif call.name == "create_return" and pending is None:
-                        pending = PendingAction(call.call_id, call.name, arguments, response.id)
-                    elif call.name == "create_return":
-                        # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,
-                        # sonst lehnt Foundry die nächste Anfrage ab
-                        refused = {"created": False, "reason": "Bitte immer nur eine Rückgabe auf einmal anlegen."}
-                        outputs.append(tool_output(call.call_id, refused))
-                    elif call.name == SEARCH_TOOL_NAME:
-                        result = search_documents(search_client(project), arguments.get("query", ""))
-                        contexts.append(format_search_output(result))
-                        outputs.append(tool_output(call.call_id, result))
-                    else:
-                        outputs.append(tool_output(call.call_id, run_tool(call.name, arguments)))
-
-                if pending:
-                    pending.other_outputs = outputs
-                    break
-
-                # Ergebnisse zurückschicken. Jetzt "auto" statt "required" – sonst müsste der
-                # Agent schon wieder ein Tool aufrufen, statt endlich zu antworten.
-                input_items = outputs
-                previous_response_id = response.id
-                tool_choice = later_tool_choice
+        # Lesende Tools sofort ausführen, das schreibende für die Bestätigung zurückhalten
+        outputs = []
+        for call in calls:
+            arguments = parse_arguments(call.arguments)
+            refused = validate_proposal(arguments) if call.name == "create_return" else None
+            if refused:
+                # Regeln verbieten die Rückgabe: keine Bestätigungskarte, der Agent bekommt den Grund
+                outputs.append(tool_output(call.call_id, refused))
+            elif call.name == "create_return" and pending is None:
+                pending = PendingAction(call.call_id, call.name, arguments, response.id)
+            elif call.name == "create_return":
+                # Nur eine Bestätigung auf einmal – weitere Aufrufe bekommen trotzdem ein Ergebnis,
+                # sonst lehnt Foundry die nächste Anfrage ab
+                refused = {"created": False, "reason": "Bitte immer nur eine Rückgabe auf einmal anlegen."}
+                outputs.append(tool_output(call.call_id, refused))
+            elif call.name == SEARCH_TOOL_NAME:
+                result = search_documents(search_client(project), arguments.get("query", ""))
+                contexts.append(format_search_output(result))
+                outputs.append(tool_output(call.call_id, result))
             else:
-                raise RuntimeError(f"Der Agent hat nach {MAX_TOOL_ROUNDS} Tool-Runden nicht geantwortet.")
+                outputs.append(tool_output(call.call_id, run_tool(call.name, arguments)))
+
+        if pending:
+            pending.other_outputs = outputs
+            break
+
+        # Ergebnisse zurückschicken. Jetzt "auto" statt "required" – sonst müsste der
+        # Agent schon wieder ein Tool aufrufen, statt endlich zu antworten.
+        input_items = outputs
+        previous_response_id = response.id
+        tool_choice = later_tool_choice
+    else:
+        raise RuntimeError(f"Der Agent hat nach {MAX_TOOL_ROUNDS} Tool-Runden nicht geantwortet.")
 
     return build_answer(responses, pending, contexts)
 
