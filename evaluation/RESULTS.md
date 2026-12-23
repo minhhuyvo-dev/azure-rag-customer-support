@@ -353,6 +353,11 @@ Changes:
 - **Instructions merged:** the topic limit is one paragraph (product use included), each tool rule stands in one place,
   the contradiction is gone, the duplicated topic line in "Grenzen" and the extra tool rule in the topic limit are
   removed, and the per-question hint is two sentences shorter. The customer still confirms every return on the card.
+- **Q13 (answer from the artifact, judge 2, 2, 4):** "Nein, in meinen Unterlagen steht keine Filiale … Es gibt nur den
+  Online-Shop". The documents neither name nor rule out stores, so the "Nein" and "es gibt nur" turn missing
+  information into a denial. Two rules pushed that way: the yes/no style rule ("start with Nein") and a missing-information
+  rule that did not say what to do with an unanswered yes/no question. Both now say: what is not in the documents is
+  unknown, not ruled out; then don't start with yes or no and don't claim there is "only" what is named.
 
 ## Cost
 
