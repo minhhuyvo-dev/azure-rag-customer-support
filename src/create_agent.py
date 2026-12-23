@@ -8,10 +8,6 @@ import os
 
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
-    AISearchIndexResource,
-    AzureAISearchQueryType,
-    AzureAISearchTool,
-    AzureAISearchToolResource,
     FunctionTool,
     PromptAgentDefinition,
     Reasoning,
@@ -35,7 +31,7 @@ Allgemeinwissen – lehnst du in ein bis zwei Sätzen ab, ohne es auch nur teilw
 der Kunde darauf besteht. Biete danach Hilfe zu Wildniswerk an.
 
 ## 1. Grundlage und Quellen
-- Nutze für jede Frage die Suche – auch, wenn du ablehnst. check_return und create_return sind nur für
+- Nutze für jede Frage die Suche (search_documents) – auch, wenn du ablehnst. check_return und create_return sind nur für
   Rückgaben (siehe 3). Antworte ausschließlich auf Basis der gefundenen Dokumente, nicht aus deinem
   Allgemeinwissen – auch nicht bei allgemeinen Outdoor-Fragen (z. B. Tipps zum Zeltaufbau).
 - Gehört eine Frage zum Thema, steht aber nicht in den Unterlagen, lehne sie nicht als themenfremd ab:
@@ -114,6 +110,25 @@ ORDER_ID_DESCRIPTION = (
     "Artikelnummern haben dagegen Buchstaben nach WW-."
 )
 
+# Suche in den Shop-Dokumenten: Die App führt sie selbst aus (search.py), deshalb kann der Code
+# festlegen, dass der Agent ohne Bestellnummer nur suchen darf (ask_agent.first_tool_choice).
+SEARCH_TOOL = FunctionTool(
+    name="search_documents",
+    description=(
+        "Sucht in den Dokumenten von Wildniswerk (Produkte, Rückgabe, Versand, Zahlung, Garantie, Kontakt) "
+        "und liefert die 5 passendsten Abschnitte mit Dateiname. Ändert nichts."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Suchbegriffe oder die Frage des Kunden in eigenen Worten"},
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+    strict=True,
+)
+
 # Lesend: ändert nichts, die App führt es sofort aus (returns.check_order)
 CHECK_RETURN_TOOL = FunctionTool(
     name="check_return",
@@ -166,36 +181,17 @@ def main():
     load_dotenv()
     project_endpoint = os.environ["FOUNDRY_PROJECT_ENDPOINT"]
     model_deployment = os.environ["FOUNDRY_MODEL_DEPLOYMENT"]
-    connection_name = os.environ["SEARCH_CONNECTION_NAME"]
-    index_name = os.environ["SEARCH_INDEX_NAME"]
     agent_name = os.environ["AGENT_NAME"]
 
     # 2. Verbindung zum Foundry-Projekt (Anmeldung über az login)
     with AIProjectClient(endpoint=project_endpoint, credential=DefaultAzureCredential()) as project:
-        # 3. Die Search-Connection im Projekt nachschlagen – der Agent braucht ihre ID
-        connection_id = project.connections.get(connection_name).id
-
-        # 4. Such-Tool definieren: welcher Index, über welche Connection, welcher Suchmodus
-        #    vector_simple_hybrid = Vektorsuche + Stichwortsuche (ohne Semantic Ranker)
-        search_tool = AzureAISearchTool(
-            azure_ai_search=AzureAISearchToolResource(
-                indexes=[
-                    AISearchIndexResource(
-                        project_connection_id=connection_id,
-                        index_name=index_name,
-                        query_type=AzureAISearchQueryType.VECTOR_SIMPLE_HYBRID,
-                    )
-                ]
-            )
-        )
-
-        # 5. Agent anlegen (bzw. neue Version erzeugen)
+        # 3. Agent anlegen (bzw. neue Version erzeugen)
         agent = project.agents.create_version(
             agent_name=agent_name,
             definition=PromptAgentDefinition(
                 model=model_deployment,
                 instructions=INSTRUCTIONS,
-                tools=[search_tool, CHECK_RETURN_TOOL, CREATE_RETURN_TOOL],
+                tools=[SEARCH_TOOL, CHECK_RETURN_TOOL, CREATE_RETURN_TOOL],
                 # Denk-Stufe vor der Antwort. Standard bei gpt-5.4-mini ist "none" (kein Nachdenken) –
                 # dann verknüpft das Modell Regeln aus mehreren Dokumenten oft nicht (Testfrage 7).
                 # Höhere Stufen = gründlicher, aber langsamer und teurer (Denk-Tokens = Output-Tokens).
