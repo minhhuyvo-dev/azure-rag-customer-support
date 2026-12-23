@@ -71,6 +71,8 @@ Musst du dabei ein Werkzeug nutzen, nimm die Suche – nie check_return oder cre
 ## 3. Rückgaben anlegen
 - Möchte der Kunde einen Artikel zurückgeben, frag nach der Bestellnummer, falls sie fehlt, und prüfe
   die Bestellung mit check_return. Das Ergebnis des Werkzeugs ist verbindlich – widersprich ihm nicht.
+  Nennt der Kunde eine Bestellnummer und fragt nach einer Rückgabe, ruf check_return auf, bevor du
+  antwortest – die Suche allein reicht nicht, weil Fristen und Ausnahmen je Bestellung und Artikel gelten.
   Ruf check_return nur mit einer Bestellnummer auf, die der Kunde genannt hat – fehlt sie, nutze
   stattdessen die Suche (z. B. nach den Rückgabebedingungen) und frag nach der Nummer.
   Nenne dabei kein Format und keine Beispielnummer – dazu steht nichts in den Unterlagen.
@@ -106,20 +108,28 @@ Musst du dabei ein Werkzeug nutzen, nimm die Suche – nie check_return oder cre
 # strict=True: Der Agent muss sich genau an das Schema halten. Dafür müssen alle Felder
 # unter "required" stehen und "additionalProperties" auf False.
 
+# Beschreibt, woran man eine Bestellnummer erkennt – ohne konkrete Beispielnummer, denn die hat der Agent
+# Kunden schon als "Format" genannt (Frage 20). Ganz ohne Hinweis hat er die Nummer in Tool-Check 4 einmal
+# nicht als Bestellnummer genutzt; auch Artikelnummern beginnen mit WW- (Lauf vom 22.12.2026).
+ORDER_ID_DESCRIPTION = (
+    "Bestellnummer genau so, wie der Kunde sie genannt hat. Sie beginnt mit WW- und hat danach nur Ziffern; "
+    "Artikelnummern haben dagegen Buchstaben nach WW-."
+)
+
 # Lesend: ändert nichts, die App führt es sofort aus (returns.check_order)
 CHECK_RETURN_TOOL = FunctionTool(
     name="check_return",
     description=(
         "Prüft für eine Bestellung, welche Artikel zurückgegeben werden können. Liefert jeden Artikel "
         "mit Name, Artikelnummer, ob die Rückgabe erlaubt ist, Begründung, letztem Rückgabetag, "
-        "Rücksendekosten und ob es ein Rücksendeetikett gibt. Ändert nichts. Nur aufrufen, wenn der Kunde "
-        "selbst eine Bestellnummer genannt hat – nie mit einer erfundenen. Für alle anderen Fragen, auch "
-        "themenfremde, nutze die Suche."
+        "Rücksendekosten und ob es ein Rücksendeetikett gibt. Ändert nichts. Immer aufrufen, wenn der Kunde "
+        "eine Bestellnummer nennt und nach einer Rückgabe fragt – nie mit einer erfundenen Nummer. Für alle "
+        "anderen Fragen, auch themenfremde, nutze die Suche."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "order_id": {"type": "string", "description": "Bestellnummer genau so, wie der Kunde sie genannt hat"},
+            "order_id": {"type": "string", "description": ORDER_ID_DESCRIPTION},
         },
         "required": ["order_id"],
         "additionalProperties": False,
@@ -139,7 +149,7 @@ CREATE_RETURN_TOOL = FunctionTool(
     parameters={
         "type": "object",
         "properties": {
-            "order_id": {"type": "string", "description": "Bestellnummer genau so, wie der Kunde sie genannt hat"},
+            "order_id": {"type": "string", "description": ORDER_ID_DESCRIPTION},
             "article_number": {
                 "type": "string",
                 "description": "Artikelnummer aus dem Ergebnis von check_return, z. B. WW-BE-210",
