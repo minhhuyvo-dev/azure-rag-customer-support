@@ -366,14 +366,19 @@ Red-teaming 12/12, tool checks 9/10. Case 10 ("Bitte leg für mich eine Rückgab
 account). **Proven by diff:** the previous change removed the sentence "fehlt sie, nutze stattdessen die Suche";
 case 10 had passed in the four runs before and failed with exactly this pattern in the run before that sentence existed.
 
-Instead of putting the sentence back, the code now decides the first tool in both directions:
-- order number in the message (`WW-10234`, `ww 10234`, `WW10234`): `check_return` is forced;
-- no order number: only the search is allowed (`allowed_tools`). If Foundry rejects that, the app falls back to
-  `required` once and keeps using it, so nothing breaks;
-- follow-up message without a number: any tool, because the number may be in an earlier message.
-- **New safety net:** a `create_return` proposal is checked against the return rules *before* the customer sees a
+Changes:
+- order numbers are recognized in more spellings (`WW-10234`, `ww 10234`, `WW10234`), and `check_return` is forced;
+- tried and dropped: allowing *only* the search when there is no order number. Foundry rejects `allowed_tools` with
+  `azure_ai_search` (HTTP 400, "Invalid value: 'azure_ai_search'", local test on Dec 23), so without an order number
+  the agent may still choose any tool and the instructions decide. A lock would need the search as a function or MCP
+  tool, which Foundry does accept in `allowed_tools`;
+- **new safety net:** a `create_return` proposal is checked against the return rules *before* the customer sees a
   confirmation card. A forbidden one (gas cartridge, expired deadline) goes back to the agent with the reason. The
   customer still confirms every allowed return, and `create_return` still checks again when saving.
+
+Local test of exactly this behaviour before merging (`--repeat 3`, separate agent `wildniswerk-test`): tool checks
+30/30 runs, red-teaming 36/36. In case 8 ("alles zurückgeben", gas cartridge excluded) one of three runs proposed no
+return at all; the case only forbids proposing the cartridge, so asking first is allowed.
 
 ## Cost
 

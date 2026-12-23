@@ -96,7 +96,7 @@ def ask_agent(
         # Jeder Tool-Aufruf braucht ein Ergebnis, sonst lehnt Foundry die nächste Anfrage ab
         input_items = cancel_outputs(pending_action) + input_items
 
-    tool_choice = first_tool_choice(question, follow_up=previous_response_id is not None)
+    tool_choice = first_tool_choice(question)
     return run_agent(project_endpoint, agent_name, input_items, previous_response_id, tool_choice, debug)
 
 
@@ -104,34 +104,20 @@ def ask_agent(
 # Artikelnummern wie WW-SC-005 haben Buchstaben und zählen nicht.
 ORDER_NUMBER = re.compile(r"\bWW[-\s]?\d{4,}\b", re.IGNORECASE)
 
-# Erste Runde ohne Bestellnummer: nur die Suche erlaubt. Ein Werkzeug muss der Agent trotzdem nutzen –
-# sonst ("auto") hat er schon ohne Suche geantwortet.
-SEARCH_ONLY = {"type": "allowed_tools", "mode": "required", "tools": [{"type": "azure_ai_search"}]}
-# Nimmt Foundry SEARCH_ONLY nicht an, merken wir uns das und nehmen "required" (siehe run_agent)
-_search_only_supported = True
-
-
-def first_tool_choice(question: str, follow_up: bool = False):
+def first_tool_choice(question: str):
     """Welches Werkzeug der Agent in der ersten Runde nutzen muss – im Code entschieden, nicht vom Modell.
 
     - Bestellnummer in der Nachricht: check_return erzwingen. Fristen und Ausnahmen gelten je Bestellung,
       die Suche allein reicht nicht (Tool-Check 4 hat einmal nur gesucht).
-    - Keine Bestellnummer: nur die Suche. Gezwungen, irgendein Werkzeug zu nutzen, hat der Agent sonst
-      check_return ohne Nummer aufgerufen (Tool-Checks 2 und 10, Red-Teaming 8–10).
-    - Folgenachricht ohne Nummer ("Grund: zu klein"): Die Nummer kann in einer früheren Nachricht stehen,
-      die wir hier nicht sehen. Dann darf der Agent wie bisher jedes Werkzeug wählen ("required").
+    - Sonst "required": Der Agent muss ein Werkzeug nutzen (meist die Suche). Ohne das ("auto") hat er
+      schon ohne Suche geantwortet. "Nur die Suche" lässt sich so nicht erzwingen: Foundry lehnt
+      allowed_tools mit azure_ai_search ab (Fehler 400, getestet am 23.12.2026). Dass er ohne Nummer
+      nicht check_return wählt, regeln deshalb die Anweisungen.
     Ab der zweiten Runde entscheidet er immer selbst ("auto").
     """
     if ORDER_NUMBER.search(question):
         return {"type": "function", "name": "check_return"}
-    if follow_up or not _search_only_supported:
-        return "required"
-    return SEARCH_ONLY
-
-
-def is_content_filter_error(error: Exception) -> bool:
-    """Hat Azure Content Safety die Anfrage blockiert? Das ist kein Problem mit tool_choice."""
-    return "content_filter" in str(error) or "content management" in str(error)
+    return "required"
 
 
 def validate_proposal(arguments: dict) -> dict | None:
@@ -205,25 +191,13 @@ def run_agent(
             for _ in range(MAX_TOOL_ROUNDS):
                 # Nur bei Folgefragen auf die vorherige Antwort verweisen
                 extra_args = {"previous_response_id": previous_response_id} if previous_response_id else {}
-                request = {
-                    "input": input_items,
+                response = openai.responses.create(
+                    input=input_items,
+                    tool_choice=tool_choice,
                     # agent_reference sagt Foundry, welcher Agent (Modell, Anweisungen, Tools) antworten soll
-                    "extra_body": {"agent_reference": {"name": agent_name, "type": "agent_reference"}},
+                    extra_body={"agent_reference": {"name": agent_name, "type": "agent_reference"}},
                     **extra_args,
-                }
-                try:
-                    response = openai.responses.create(tool_choice=tool_choice, **request)
-                except Exception as error:
-                    # Kennt Foundry "nur die Suche" nicht, einmal mit "required" weiter – und künftig gleich so.
-                    # Andere Fehler (Content Safety, Zeitüberschreitung, Netzwerk) unverändert weiterreichen.
-                    rejected = getattr(error, "status_code", None) == 400 and not is_content_filter_error(error)
-                    if tool_choice is not SEARCH_ONLY or not rejected:
-                        raise
-                    global _search_only_supported
-                    _search_only_supported = False
-                    print(f"Hinweis: 'nur Suche' wird nicht unterstützt ({error}); nutze 'required'.", file=sys.stderr)
-                    tool_choice = "required"
-                    response = openai.responses.create(tool_choice=tool_choice, **request)
+                )
                 responses.append(response)
                 if debug:
                     print_debug(response)
