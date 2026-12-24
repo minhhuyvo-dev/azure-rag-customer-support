@@ -24,9 +24,8 @@ GITHUB_URL = "https://github.com/minhhuyvo-dev/azure-rag-customer-support"
 STYLE_FILE = Path(__file__).parent / "style.css"  # eigenes Design (Sprechblasen, Chips, …)
 
 WELCOME_TEXT = (
-    "Hallo! Ich bin der Kundenservice-Assistent von **Wildniswerk**. "
-    "Ich helfe dir bei Fragen zu **Rückgabe, Versand, Garantie, Zahlung** und unseren **Produkten** – "
-    "und nenne dir zu jeder Antwort die Quelle. Was möchtest du wissen?"
+    "Hallo! Ich helfe dir bei Versand, Rückgabe, Garantie, Zahlung und Produkten. "
+    "Was möchtest du wissen?"
 )
 
 EXAMPLE_QUESTIONS = [
@@ -43,8 +42,7 @@ HEADER_HTML = """
   <div>
     <div class="ww-title">Wildniswerk Kundenservice</div>
     <div class="ww-subtitle">
-      <span class="ww-status">Online</span> · Demo mit fiktivem Outdoor-Händler ·
-      antwortet nur aus den Unternehmensdokumenten
+      <span class="ww-status">Online</span> · Demo mit fiktivem Shop
     </div>
   </div>
 </div>

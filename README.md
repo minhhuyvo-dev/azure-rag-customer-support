@@ -1,19 +1,17 @@
 <p align="center">
-  <img src="docs/banner.png" width="100%" alt="Wildniswerk RAG Customer Support Assistant: answers from the shop's own documents, with sources. Creates returns only after the customer confirms.">
+  <img src="docs/banner.png" width="100%" alt="Wildniswerk: RAG Customer Support Assistant">
 </p>
-
-# RAG Customer Support Assistant on Azure
 
 [![tests](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml)
 [![evaluation](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml)
 
-An AI support assistant for a fictional outdoor shop. It answers customer questions **only from the shop's documents**,
-shows its sources, and prepares returns that **the customer has to confirm**.
+A support chatbot for a fictional outdoor shop. It answers questions only from the shop's documents and names its
+sources. It can also create a return, but only after the customer confirms it.
 
 **Built with** Azure AI Search · Microsoft Foundry (gpt-5.4-mini) · Python · Streamlit · GitHub Actions
 
 <p align="center">
-  <img src="docs/screenshots/return-card.png" width="700" alt="A customer wants to return a backpack. The assistant shows a card with order, item, reason and return cost, and the buttons Confirm and Cancel">
+  <img src="docs/screenshots/return-card.png" width="560" alt="A customer wants to return a backpack. The assistant shows a card with order, item, reason and return cost, and the buttons Confirm and Cancel">
   <br>
   <em>The assistant proposes a return, the customer decides. Nothing is saved before the click on "Bestätigen" (confirm).</em>
 </p>
@@ -30,23 +28,12 @@ shows its sources, and prepares returns that **the customer has to confirm**.
   <em>From the latest full run of the automated <a href="#quality-gate">quality gate</a>.</em>
 </p>
 
-<p align="center">
-  <a href="#highlights">Highlights</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#evaluation">Evaluation</a> ·
-  <a href="#getting-started">Getting started</a> ·
-  <a href="#limitations-and-outlook">Limitations</a>
-</p>
-
 ## Highlights
 
-- **Honest about gaps:** if the documents do not contain an answer, the assistant says so and points to the customer service.
-- **Rules in code, not only in the prompt:** the app decides which tools the agent may call, and a forbidden return never
-  reaches the confirmation card, see [Architecture](#architecture).
-- **Quality gate in CI:** GitHub Actions tests a separate agent on demand and turns red if a threshold is missed, see [Quality gate](#quality-gate).
-- **Measured step by step:** 4 evaluation runs, each change justified by individual answers, see [Evaluation](#evaluation).
-- **No keys in code:** access uses `DefaultAzureCredential` (`az login` locally, OIDC in CI) and RBAC roles.
-- **Real conversations:** handles follow-up questions, corrections and topic changes in German and English.
+- If the documents do not contain an answer, the assistant says so and points to the customer service.
+- The code decides which tools the agent may call. A return that breaks the rules never reaches the confirmation card, see [Architecture](#architecture).
+- A [quality gate](#quality-gate) in GitHub Actions tests the agent on demand and fails if a threshold is missed.
+- There are no keys in the code. Access uses `az login` locally and OIDC in CI.
 
 > Wildniswerk and all of its documents, products and prices are fictional and were written for this project.
 > It is modeled as a German shop serving Germany, Austria and Switzerland, so the documents and the UI are German.
