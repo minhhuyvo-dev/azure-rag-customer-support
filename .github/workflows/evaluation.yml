@@ -29,8 +29,9 @@ concurrency:
 
 jobs:
   quality-gate:
-    # Azure akzeptiert den Ausweis nur von main – auf anderen Branches gar nicht erst starten
-    if: github.ref == 'refs/heads/main'
+    # DEMO: Nur auf diesem Branch darf der Lauf auch von demo/red-gate starten (auf main gilt weiter: nur main).
+    # Azure braucht dafür vorübergehend eine zweite Verbundanmeldeinformation für demo/red-gate.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/demo/red-gate'
     runs-on: ubuntu-latest
     # Normal dauert ein full-Lauf 5–10 Minuten. Die Grenze fängt hängende Azure-Anfragen ab,
     # ohne einen langsamen, aber gesunden Lauf abzuwürgen. Jeder Schritt hat zusätzlich eine eigene Grenze.
