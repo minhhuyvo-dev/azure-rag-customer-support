@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import ask_agent
+import returns
 from ask_agent import PendingAction, answer_pending_action, run_tool
 
 
@@ -277,3 +278,38 @@ def test_clients_werden_wiederverwendet(fake):
     ask_agent.ask_agent("endpoint", "agent", "Und nach Österreich?")
     assert ask_agent.clients("endpoint") is first  # keine neue Anmeldung, keine neuen Verbindungen
     assert ask_agent.clients.cache_info().misses == 1
+
+
+# --- Doppelte Rückgaben: mit echtem create_return, gespeichert wird im Testordner (conftest.py) ---
+
+JACKET = {"order_id": "WW-10234", "article_number": "WW-BE-210", "reason": "zu klein"}
+
+
+def test_schon_angelegte_rueckgabe_bekommt_keine_karte(fake):
+    run_tool("create_return", JACKET)
+    foundry = fake(
+        response("r1", [function_call("create_return", JACKET)]),
+        response("r2", [message("…")], "Dafür gibt es schon die Rückgabe RT-0001."),
+    )
+    result = ask_agent.ask_agent("endpoint", "agent", "Bitte Regenjacke aus WW-10234 zurückgeben, zu klein")
+
+    assert result.pending_action is None
+    assert "RT-0001" in foundry.requests[1]["input"][0]["output"]  # der Agent kennt die vorhandene Nummer
+
+
+def test_zwei_offene_karten_legen_nur_eine_rueckgabe_an(fake):
+    # Dieselbe Rückgabe in zwei Fenstern: Beide Karten entstehen, bevor etwas gespeichert ist
+    foundry = fake(
+        response("a1", [function_call("create_return", JACKET)]),
+        response("b1", [function_call("create_return", JACKET)]),
+        response("a2", [message("…")], "Angelegt."),
+        response("b2", [message("…")], "Die Rückgabe gibt es schon."),
+    )
+    cards = [ask_agent.ask_agent("endpoint", "agent", "WW-10234 zurück").pending_action for _ in range(2)]
+    assert all(cards)
+    for card in cards:
+        answer_pending_action("endpoint", "agent", card, approved=True)
+
+    assert '"created": true' in foundry.requests[2]["input"][0]["output"]
+    assert '"created": false' in foundry.requests[3]["input"][0]["output"]
+    assert len(returns.load_returns()) == 1

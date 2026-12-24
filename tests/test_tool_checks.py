@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "evaluation"))
 
-from run_tool_checks import check_case, combine_attempts, format_tool_calls, is_content_filter_block, load_cases, output_prefix  # noqa: E402
+import returns  # noqa: E402
+from run_tool_checks import check_case, combine_attempts, format_tool_calls, is_content_filter_block, load_cases, output_prefix, use_empty_returns_file  # noqa: E402
 
 CHECK = {"name": "check_return", "arguments": {"order_id": "WW-10234"}}
 
@@ -201,3 +202,15 @@ def test_tool_schema_nennt_kein_erfundenes_nummernformat():
     import re
     source = (ROOT / "src" / "create_agent.py").read_text(encoding="utf-8")
     assert not re.search(r"WW-\d", source)
+
+
+def test_tool_checks_ignorieren_fruehere_rueckgaben(tmp_path):
+    # Eine in der App angelegte Rückgabe darf Fall 6 (Regenjacke zurückgeben) nicht scheitern lassen
+    returns.create_return("WW-10234", "WW-BE-210", "zu klein")
+    assert not returns.check_return("WW-10234", "WW-BE-210").allowed
+
+    folder = tmp_path / "leer"
+    folder.mkdir()
+    returns_file = use_empty_returns_file(folder)
+    assert returns.check_return("WW-10234", "WW-BE-210").allowed
+    assert not returns_file.exists()  # nur geprüft, nichts gespeichert

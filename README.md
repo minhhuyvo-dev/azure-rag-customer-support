@@ -105,8 +105,8 @@ The search is a function tool instead of Foundry's built-in Azure AI Search tool
 rejects `allowed_tools` with the built-in tool (HTTP 400) but accepts it for functions.
 
 **Returns:** For return requests the agent calls the return function tools. The tools are only *described*
-in Foundry. `ask_agent()` executes them locally in `returns.py`, which checks deadlines, excluded items and return
-costs against the fictional orders in `data/orders.json`.
+in Foundry. `ask_agent()` executes them locally in `returns.py`, which checks deadlines, excluded items, duplicates and
+return costs against the fictional orders in `data/orders.json`.
 
 **Evaluation:** `run_questions.py` sends the 24 test questions through the same `ask_agent()` function the app uses,
 and `evaluate.py` scores the answers with Foundry Evaluations. `run_tool_checks.py` checks the tool use by code.
@@ -173,6 +173,10 @@ The model can only *propose* a return. Four layers keep it safe: the agent instr
 in code before any card is shown (a forbidden return, e.g. a gas cartridge, goes back to the agent with the reason),
 the customer's confirmation, and `create_return()`, which applies the rules again no matter what the model sent. A cancelled card,
 a new question instead of a click or a confirmation after more than 9 minutes creates nothing.
+
+An item can only be returned once per ordered unit. The code looks for an existing return before the card and again
+when saving, so confirming the same card in two windows creates one return. The returns are stored in a JSON file:
+two clicks at exactly the same moment could still slip through, a database with a unique constraint would close that gap.
 
 ## Tech stack
 
@@ -390,6 +394,8 @@ python src/ask_agent.py --debug          # shows agent steps, reasoning effort a
 pytest                                   # unit tests, no Azure calls
 ```
 
+Created returns are saved in `data/returns.json` (ignored by Git). Delete the file to return the same item again in the demo.
+
 ### 7. Evaluate
 
 ```bash
@@ -415,7 +421,7 @@ Results are written to `evaluation/results/`.
 │   ├── create_agent.py      agent instructions and definition (search and return tools, reasoning effort)
 │   ├── ask_agent.py         calls the agent, decides the allowed tools, runs the tool loop, cleans the answer
 │   ├── search.py            the search tool: hybrid search on the AI Search index
-│   ├── returns.py           return rules: deadlines, excluded items, cost; saves returns to data/returns.json
+│   ├── returns.py           return rules: deadlines, excluded items, duplicates, cost; saves returns to data/returns.json
 │   ├── app.py               Streamlit chat UI with the confirmation card
 │   └── style.css            chat design (bubbles, chips, card)
 ├── evaluation/
