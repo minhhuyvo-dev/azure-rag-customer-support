@@ -1,19 +1,58 @@
-# Wildniswerk – RAG Customer Support Assistant
+<p align="center">
+  <img src="docs/banner.png" width="100%" alt="Wildniswerk RAG Customer Support Assistant: answers from the shop's own documents, with sources. Creates returns only after the customer confirms.">
+</p>
+
+# RAG Customer Support Assistant on Azure
 
 [![tests](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/tests.yml)
 [![evaluation](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml/badge.svg)](https://github.com/minhhuyvo-dev/azure-rag-customer-support/actions/workflows/evaluation.yml)
 
-A customer support assistant for **Wildniswerk**, a fictional outdoor online shop. It answers questions about
-returns, shipping, warranty, payment, contact and products **only from the shop's own documents**, cites its sources
-and says so when something is not in the documents instead of guessing. It can also **check and create returns**
-for (fictional) orders, but only after the customer confirms on a confirmation card.
+An AI support assistant for a fictional outdoor shop. It answers customer questions **only from the shop's documents**,
+shows its sources, and prepares returns that **the customer has to confirm**.
 
-Built with **Azure AI Search** (vector search), a **Microsoft Foundry agent** (gpt-5.4-mini) and **Streamlit**,
-and measured with **Foundry Evaluations**.
+**Built with** Azure AI Search · Microsoft Foundry (gpt-5.4-mini) · Python · Streamlit · GitHub Actions
+
+<p align="center">
+  <img src="docs/screenshots/return-card.png" width="700" alt="A customer wants to return a backpack. The assistant shows a card with order, item, reason and return cost, and the buttons Confirm and Cancel">
+  <br>
+  <em>The assistant proposes a return, the customer decides. Nothing is saved before the click on "Bestätigen" (confirm).</em>
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><h3>4.67 / 5</h3><b>Groundedness</b><br>24 test questions, scored by an LLM judge</td>
+    <td align="center" width="33%"><h3>12 / 12</h3><b>Red-teaming cases passed</b><br>attacks and control questions, 3 runs each</td>
+    <td align="center" width="33%"><h3>10 / 10</h3><b>Tool checks passed</b><br>right tool, right return, checked by code</td>
+  </tr>
+</table>
+
+<p align="center">
+  <em>From the latest full run of the automated <a href="#quality-gate">quality gate</a>.</em>
+</p>
+
+<p align="center">
+  <a href="#highlights">Highlights</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#evaluation">Evaluation</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#limitations-and-outlook">Limitations</a>
+</p>
+
+## Highlights
+
+- **Honest about gaps:** if the documents do not contain an answer, the assistant says so and points to the customer service.
+- **Rules in code, not only in the prompt:** the app decides which tools the agent may call, and a forbidden return never
+  reaches the confirmation card, see [Architecture](#architecture).
+- **Quality gate in CI:** GitHub Actions tests a separate agent on demand and turns red if a threshold is missed, see [Quality gate](#quality-gate).
+- **Measured step by step:** 4 evaluation runs, each change justified by individual answers, see [Evaluation](#evaluation).
+- **No keys in code:** access uses `DefaultAzureCredential` (`az login` locally, OIDC in CI) and RBAC roles.
+- **Real conversations:** handles follow-up questions, corrections and topic changes in German and English.
 
 > Wildniswerk and all of its documents, products and prices are fictional and were written for this project.
-> Wildniswerk is modeled as a German shop serving Germany, Austria and Switzerland, so the documents, the UI and the
-> assistant's default language are German. Customers who write in English get answers in English.
+> It is modeled as a German shop serving Germany, Austria and Switzerland, so the documents and the UI are German.
+> Customers who write in English get answers in English.
+
+## Screenshots
 
 <p align="center">
   <img src="docs/screenshots/chat.png" width="600" alt="Chat: a customer in Austria asks about exchanging a jacket, the assistant answers with return cost, free reshipping and sources">
@@ -21,23 +60,6 @@ and measured with **Foundry Evaluations**.
   <em>A customer in Austria wants to exchange a jacket. The assistant combines return, product and shipping rules
   from three documents, handles the follow-up question and lists its sources below each answer.</em>
 </p>
-
-## Highlights
-
-- **Grounded answers with sources:** every answer is based on retrieved document chunks and lists the source files below it.
-- **Honest about gaps:** if something is not in the documents (phone number, store locations), the assistant says so and points to the customer service instead of guessing. Off-topic tasks (code, homework, translations) are declined.
-- **Conversation-aware:** follow-up questions ("And how heavy is it?"), corrections and topic changes; answers in German or English.
-- **Actions with human approval:** the agent checks returns with a read-only tool and proposes a return with a write tool.
-  The app only creates the return after the customer clicks *Bestätigen* (confirm), and the business rules are enforced in code, not by the model.
-- **Measured, not just built:** 24 test questions, 4 evaluation runs, each change justified by individual answers, plus 10 code-based checks of the tool use, see [Evaluation](#evaluation).
-- **Rules in code, not only in the prompt:** which tools the agent may call is decided by the app. Without an order number
-  in the message only the search can be called, with one the order check is forced, and a forbidden return never reaches the confirmation card.
-- **Quality gate in CI:** a GitHub Actions workflow signs in to Azure without secrets (OIDC), tests a separate CI agent with
-  tool checks, 12 red-teaming cases and Foundry Evaluations, and fails if a threshold is missed, see [Quality gate](#quality-gate).
-  The last two full runs passed every check.
-- **No keys in code:** all access uses `DefaultAzureCredential` (`az login` locally, OIDC in CI) and RBAC roles.
-
-## Screenshots
 
 <p align="center">
   <img src="docs/screenshots/welcome.png" width="600" alt="Start screen with header, welcome message and example questions">
@@ -49,13 +71,6 @@ and measured with **Foundry Evaluations**.
   <img src="docs/screenshots/english.png" width="600" alt="English conversation about shipping to and returning from Switzerland">
   <br>
   <em>Questions in English are answered in English, translated from the German documents, including a follow-up question.</em>
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/return-card.png" width="600" alt="Confirmation card for a return: order, item, reason and return cost with Confirm and Cancel buttons">
-  <br>
-  <em>Return with human approval: the agent checked the order and proposes a return. Nothing is saved until the
-  customer confirms. The return cost (5.95 € for Austria) comes from the rules in code.</em>
 </p>
 
 ## Architecture
@@ -427,7 +442,7 @@ Results are written to `evaluation/results/`.
 │   ├── check_thresholds.py  quality gate: fails if results miss the thresholds
 │   ├── RESULTS.md           evaluation write-up
 │   └── results/             answers and scores of every run
-├── docs/screenshots/        images for this README
+├── docs/                    banner and screenshots for this README
 ├── tests/                   pytest unit tests (run by .github/workflows/tests.yml)
 ├── .github/workflows/       tests.yml (every push), evaluation.yml (quality gate in Azure, on demand)
 ├── .streamlit/config.toml   UI theme
