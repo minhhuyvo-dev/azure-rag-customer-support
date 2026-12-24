@@ -41,7 +41,7 @@
     width: 0.5rem;
     height: 0.5rem;
     border-radius: 50%;
-    background: #8FD19E;
+    background: #E2A44B;  /* Akzentfarbe, sonst nur an der Rückgabe-Karte */
 }
 
 /* ---------- Sprechblasen ---------- */
@@ -130,5 +130,7 @@
 .st-key-bubble-assistant-confirm {
     background: #FFFFFF;
     border: 1px solid #CFC8B8;
+    border-left: 5px solid #E2A44B;
+    border-top-left-radius: 4px;  /* links kaum gerundet, damit der Streifen gerade bleibt */
 }
 .st-key-confirm-buttons button { min-height: 0; padding: 0.35rem 0.95rem; border-radius: 999px; }
