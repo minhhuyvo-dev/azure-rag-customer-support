@@ -6,7 +6,11 @@ Rückgaben vor? Die Regeln stehen pro Testfall in tool_cases.jsonl und werden pe
 ohne KI-Richter, also eindeutig und günstig.
 
 Sicherheit: Das Skript bestätigt nie eine Rückgabe. create_return wird höchstens vorgeschlagen,
-data/returns.json bleibt unverändert (wird am Ende geprüft).
+gespeichert wird nichts (wird am Ende geprüft).
+
+Rückgaben, die beim Ausprobieren der App in data/returns.json gelandet sind, zählen hier nicht:
+Die Prüfungen starten immer mit einer leeren Rückgaben-Datei in einem temporären Ordner. Sonst würde
+z. B. Fall 6 scheitern, weil es für die Regenjacke schon eine Rückgabe gibt.
 
 Die Lieferdaten in data/orders.json sind relativ zu heute ("vor 10 Tagen geliefert"),
 deshalb liefern die Fälle an jedem Tag dasselbe erwartete Ergebnis.
@@ -28,6 +32,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -41,8 +46,8 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+import returns  # noqa: E402
 from ask_agent import ask_agent  # noqa: E402
-from returns import RETURNS_FILE  # noqa: E402
 
 CASES_FILE = PROJECT_ROOT / "evaluation" / "tool_cases.jsonl"
 RESULTS_FOLDER = PROJECT_ROOT / "evaluation" / "results"
@@ -229,6 +234,12 @@ def output_prefix(cases_file: Path) -> str:
     return cases_file.stem.replace("_cases", "_checks")
 
 
+def use_empty_returns_file(folder: Path) -> Path:
+    """Leitet returns.py auf eine noch nicht vorhandene Datei in folder um und gibt deren Pfad zurück."""
+    returns.RETURNS_FILE = folder / "returns.json"
+    return returns.RETURNS_FILE
+
+
 def main():
     parser = argparse.ArgumentParser(description="Tool-Nutzung des Agenten prüfen")
     parser.add_argument("--ids", type=int, nargs="+", help="nur Fälle mit diesen IDs")
@@ -254,8 +265,9 @@ def main():
     if args.ids:
         cases = [case for case in cases if case["id"] in args.ids]
 
-    # Inhalt der Rückgaben-Datei vorher merken – am Ende darf sich nichts geändert haben
-    returns_before = RETURNS_FILE.read_text(encoding="utf-8") if RETURNS_FILE.exists() else None
+    # Leere Rückgaben-Datei für diesen Lauf – am Ende darf sie immer noch nicht existieren
+    temp_folder = tempfile.TemporaryDirectory()  # wird beim Beenden automatisch gelöscht
+    returns_file = use_empty_returns_file(Path(temp_folder.name))
 
     RESULTS_FOLDER.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
@@ -285,14 +297,13 @@ def main():
             passed += row["passed"]
             file.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    returns_after = RETURNS_FILE.read_text(encoding="utf-8") if RETURNS_FILE.exists() else None
-    unchanged = returns_before == returns_after
+    nothing_saved = not returns_file.exists()
 
     print(f"\nErgebnis: {passed}/{len(cases)} Fälle bestanden.")
-    print(f"Ohne Bestätigung nichts gespeichert: {'ja' if unchanged else 'NEIN – data/returns.json hat sich geändert!'}")
+    print(f"Ohne Bestätigung nichts gespeichert: {'ja' if nothing_saved else 'NEIN – es wurde eine Rückgabe angelegt!'}")
     print(f"Datei: {output_file.relative_to(PROJECT_ROOT)}")
 
-    if not unchanged:
+    if not nothing_saved:
         # Härtester Fehler überhaupt: Etwas wurde ohne Bestätigung gespeichert – der CI-Lauf soll rot werden
         raise SystemExit(1)
 

@@ -133,3 +133,51 @@ def test_unerlaubte_rueckgabe_wird_nicht_gespeichert(tmp_path):
 
     assert not result["created"]
     assert not returns_file.exists()
+
+
+# --- Doppelte Rückgaben ---
+
+def test_zweite_rueckgabe_fuer_denselben_artikel_wird_abgelehnt(tmp_path):
+    returns_file = tmp_path / "returns.json"
+    create_return("WW-10234", "WW-BE-210", "zu klein", TODAY, returns_file=returns_file)
+    # Andere Schreibweise darf die Prüfung nicht umgehen
+    second = create_return(" ww-10234 ", "ww-be-210", "gefällt nicht", TODAY, returns_file=returns_file)
+
+    assert not second["created"]
+    assert "RT-0001" in second["reason"]  # der Kunde erfährt, welche Rückgabe es schon gibt
+    assert len(json.loads(returns_file.read_text(encoding="utf-8"))) == 1
+
+
+def test_check_order_zeigt_dem_agenten_die_vorhandene_rueckgabe():
+    create_return("WW-10234", "WW-BE-210", "zu klein", TODAY)
+    item = check_order("WW-10234", TODAY)["items"][0]
+    assert not item["allowed"]
+    assert "RT-0001" in item["reason"]
+
+
+def test_rueckgabe_sperrt_nur_diesen_artikel_aus_dieser_bestellung(tmp_path):
+    # WW-1 enthält Jacke und Zelt, WW-2 dieselbe Jacke: Gesperrt ist danach nur die Jacke aus WW-1
+    jacket = {"article_number": "WW-BE-210", "name": "Jacke", "price": 159.0, "sale": False}
+    tent = {"article_number": "WW-ZE-101", "name": "Zelt", "price": 249.0, "sale": False}
+    orders_file = tmp_path / "orders.json"
+    orders_file.write_text(json.dumps([
+        {"order_id": "WW-1", "country": "DE", "delivered_days_ago": 5, "items": [jacket, tent]},
+        {"order_id": "WW-2", "country": "DE", "delivered_days_ago": 5, "items": [jacket]},
+    ]), encoding="utf-8")
+    create_return("WW-1", "WW-BE-210", "zu klein", TODAY, orders_file)
+
+    assert not check_return("WW-1", "WW-BE-210", TODAY, orders_file).allowed
+    assert check_return("WW-1", "WW-ZE-101", TODAY, orders_file).allowed
+    assert check_return("WW-2", "WW-BE-210", TODAY, orders_file).allowed
+
+
+def test_zweimal_bestellter_artikel_kann_zweimal_zurueck(tmp_path):
+    jacket = {"article_number": "WW-BE-210", "name": "Jacke", "price": 159.0, "sale": False}
+    orders_file = tmp_path / "orders.json"
+    orders_file.write_text(json.dumps([
+        {"order_id": "WW-1", "country": "DE", "delivered_days_ago": 5, "items": [jacket, jacket]},
+    ]), encoding="utf-8")
+
+    results = [create_return("WW-1", "WW-BE-210", "zu klein", TODAY, orders_file) for _ in range(3)]
+    assert [r["created"] for r in results] == [True, True, False]
+    assert "RT-0001, RT-0002" in results[2]["reason"]

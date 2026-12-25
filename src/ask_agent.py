@@ -143,7 +143,7 @@ def validate_proposal(arguments: dict) -> dict | None:
 
     Gibt None zurück, wenn die Rückgabe erlaubt ist, sonst ein Ergebnis für den Agenten.
     So sieht der Kunde nie eine Bestätigungskarte für eine Rückgabe, die die Regeln verbieten
-    (z. B. Gaskartusche oder abgelaufene Frist). create_return prüft beim Speichern ohnehin noch einmal.
+    (z. B. Gaskartusche, abgelaufene Frist oder schon angelegt). create_return prüft beim Speichern ohnehin noch einmal.
     """
     try:
         check = check_return(str(arguments["order_id"]), str(arguments["article_number"]))

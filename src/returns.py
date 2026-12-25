@@ -59,11 +59,25 @@ def delivery_date(order: dict, today: date) -> date:
     return today - timedelta(days=order["delivered_days_ago"])
 
 
+def load_returns(returns_file: Path | None = None) -> list[dict]:
+    """Liest alle angelegten Rückgaben. Gibt es die Datei noch nicht, ist die Liste leer."""
+    # Erst beim Aufruf nachschlagen: So können Tests und Tool-Checks RETURNS_FILE umleiten
+    returns_file = returns_file or RETURNS_FILE
+    return json.loads(returns_file.read_text(encoding="utf-8")) if returns_file.exists() else []
+
+
+def find_returns(order_id: str, article_number: str, returns: list[dict]) -> list[dict]:
+    """Sucht die Rückgaben, die es für diesen Artikel aus dieser Bestellung schon gibt."""
+    wanted = (order_id.strip().upper(), article_number.strip().upper())
+    return [r for r in returns if (r["order_id"].upper(), r["article_number"].upper()) == wanted]
+
+
 def check_return(
     order_id: str,
     article_number: str,
     today: date | None = None,
     orders_file: Path = ORDERS_FILE,
+    returns_file: Path | None = None,
 ) -> ReturnCheck:
     """Prüft, ob ein Artikel aus einer Bestellung zurückgegeben werden darf. Ändert nichts."""
     today = today or date.today()  # Tests übergeben ein festes Datum
@@ -74,18 +88,27 @@ def check_return(
         return ReturnCheck(False, f"Die Bestellung {order_id} wurde nicht gefunden.")
 
     # 2. Ist der Artikel in dieser Bestellung?
-    item = next(
-        (i for i in order["items"] if i["article_number"].upper() == article_number.strip().upper()),
-        None,
-    )
-    if item is None:
+    ordered = [i for i in order["items"] if i["article_number"].upper() == article_number.strip().upper()]
+    if not ordered:
         return ReturnCheck(False, f"Der Artikel {article_number} ist nicht in der Bestellung {order_id}.")
+    item = ordered[0]
 
     # 3. Ist der Artikel grundsätzlich ausgeschlossen?
     if item["article_number"] in EXCLUDED_ARTICLES:
         return ReturnCheck(False, EXCLUDED_ARTICLES[item["article_number"]], article_name=item["name"])
 
-    # 4. Läuft die Frist noch? (Sale: 14 Tage, sonst 30 Tage ab Lieferung)
+    # 4. Gibt es die Rückgabe schon? Wurde derselbe Artikel zweimal bestellt (zwei Zeilen in der Bestellung),
+    #    sind auch zwei Rückgaben möglich – erst die dritte wäre doppelt.
+    existing = find_returns(order_id, article_number, load_returns(returns_file))
+    if len(existing) >= len(ordered):
+        numbers = ", ".join(r["return_id"] for r in existing)
+        return ReturnCheck(
+            False,
+            f"Dieser Artikel wurde schon zur Rückgabe angemeldet (Rückgabenummer: {numbers}).",
+            article_name=item["name"],
+        )
+
+    # 5. Läuft die Frist noch? (Sale: 14 Tage, sonst 30 Tage ab Lieferung)
     days = SALE_RETURN_DAYS if item["sale"] else RETURN_DAYS
     deadline = delivery_date(order, today) + timedelta(days=days)
     if today > deadline:
@@ -96,7 +119,7 @@ def check_return(
             deadline=deadline.isoformat(),
         )
 
-    # 5. Erlaubt – Kosten und Etikett hängen vom Land ab
+    # 6. Erlaubt – Kosten und Etikett hängen vom Land ab
     cost = RETURN_COST[order["country"]]
     return ReturnCheck(
         True,
@@ -108,7 +131,12 @@ def check_return(
     )
 
 
-def check_order(order_id: str, today: date | None = None, orders_file: Path = ORDERS_FILE) -> dict:
+def check_order(
+    order_id: str,
+    today: date | None = None,
+    orders_file: Path = ORDERS_FILE,
+    returns_file: Path | None = None,
+) -> dict:
     """Prüft alle Artikel einer Bestellung – das ist das Tool check_return für den Agenten.
 
     Kunden kennen ihre Artikelnummern nicht ("die Jacke"). Deshalb bekommt der Agent alle Artikel
@@ -119,7 +147,10 @@ def check_order(order_id: str, today: date | None = None, orders_file: Path = OR
         return {"found": False, "reason": f"Die Bestellung {order_id} wurde nicht gefunden."}
 
     items = [
-        {"article_number": item["article_number"], **asdict(check_return(order_id, item["article_number"], today, orders_file))}
+        {
+            "article_number": item["article_number"],
+            **asdict(check_return(order_id, item["article_number"], today, orders_file, returns_file)),
+        }
         for item in order["items"]
     ]
     return {"found": True, "order_id": order["order_id"], "country": order["country"], "items": items}
@@ -131,20 +162,22 @@ def create_return(
     reason: str,
     today: date | None = None,
     orders_file: Path = ORDERS_FILE,
-    returns_file: Path = RETURNS_FILE,
+    returns_file: Path | None = None,
 ) -> dict:
     """Legt eine Rückgabe an – nur nach Bestätigung durch einen Menschen aufrufen.
 
     Prüft vorher noch einmal alle Regeln: Selbst wenn der Agent falsche Daten liefert,
-    wird nichts Unerlaubtes gespeichert.
+    wird nichts Unerlaubtes gespeichert. Das verhindert auch doppelte Rückgaben, wenn dieselbe Karte
+    in zwei Fenstern offen ist und beide bestätigt werden.
     """
     today = today or date.today()
-    check = check_return(order_id, article_number, today, orders_file)
+    returns_file = returns_file or RETURNS_FILE
+    check = check_return(order_id, article_number, today, orders_file, returns_file)
     if not check.allowed:
         return {"created": False, "reason": check.reason}
 
     # Bisherige Rückgaben laden und fortlaufende Nummer vergeben (RT-0001, RT-0002, …)
-    returns = json.loads(returns_file.read_text(encoding="utf-8")) if returns_file.exists() else []
+    returns = load_returns(returns_file)
     return_id = f"RT-{len(returns) + 1:04d}"
 
     returns.append({
