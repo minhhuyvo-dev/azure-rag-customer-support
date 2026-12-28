@@ -11,9 +11,10 @@ sources. It can also create a return, but only after the customer confirms it.
 **Built with** Azure AI Search · Microsoft Foundry (gpt-5.4-mini) · Python · Streamlit · GitHub Actions
 
 <p align="center">
-  <img src="docs/screenshots/return-card.png" width="560" alt="A customer wants to return a backpack. The assistant shows a card with order, item, reason and return cost, and the buttons Confirm and Cancel">
+  <img src="docs/demo.gif" width="600" alt="Demo: a customer wants to return a backpack, the assistant shows a card with order, item, reason and return cost, the customer confirms and gets a return number">
   <br>
-  <em>The assistant proposes a return, the customer decides. Nothing is saved before the click on "Bestätigen" (confirm).</em>
+  <em>The assistant proposes a return, the customer decides. Nothing is saved before the click on "Bestätigen" (confirm).
+  Waiting times are shortened.</em>
 </p>
 
 <table align="center">
@@ -58,6 +59,12 @@ sources. It can also create a return, but only after the customer confirms it.
   <img src="docs/screenshots/english.png" width="600" alt="English conversation about shipping to and returning from Switzerland">
   <br>
   <em>Questions in English are answered in English, translated from the German documents, including a follow-up question.</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/return-card.png" width="600" alt="Confirmation card for a return: order, item, reason and return cost with Confirm and Cancel buttons">
+  <br>
+  <em>The confirmation card. The return cost (5.95 € for Austria) comes from the rules in code.</em>
 </p>
 
 ## Architecture
@@ -435,7 +442,7 @@ Results are written to `evaluation/results/`.
 │   ├── check_thresholds.py  quality gate: fails if results miss the thresholds
 │   ├── RESULTS.md           evaluation write-up
 │   └── results/             answers and scores of every run
-├── docs/                    banner and screenshots for this README
+├── docs/                    banner, demo GIF and screenshots for this README
 ├── tests/                   pytest unit tests (run by .github/workflows/tests.yml)
 ├── .github/workflows/       tests.yml (every push), evaluation.yml (quality gate in Azure, on demand)
 ├── .streamlit/config.toml   UI theme

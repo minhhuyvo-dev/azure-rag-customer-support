@@ -9,6 +9,8 @@ from pathlib import Path
 # src/ in den Suchpfad aufnehmen, damit "import ask_agent" funktioniert
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+import pytest
+
 from ask_agent import clean_answer
 
 
@@ -61,3 +63,23 @@ def test_entfernt_zitat_marker():
 def test_text_ohne_quelle_bleibt_unveraendert():
     text = "Dazu steht leider nichts in meinen Unterlagen."
     assert clean_answer(text) == (text, [])
+
+
+@pytest.mark.parametrize("line", [
+    "Quelle: keine nötig",
+    "**Quelle:** keine",
+    "**Quellen: keine**",
+    "Source: none",
+    "Source: not needed.",
+])
+def test_entfernt_quellenzeile_ohne_dokument(line):
+    # Nach einer bestätigten Rückgabe schrieb das Modell "Quelle: keine nötig" unter die Antwort
+    answer, sources = clean_answer(f"Deine Rückgabe ist angelegt.\n\n- **Rückgabenummer:** RT-0001\n\n{line}")
+    assert answer == "Deine Rückgabe ist angelegt.\n\n- **Rückgabenummer:** RT-0001"
+    assert sources == []
+
+
+def test_echte_quelle_und_normaler_text_bleiben():
+    answer, sources = clean_answer("Es fallen keine Kosten an. Quelle der Angabe ist der Shop.\n\nQuelle: versand.md")
+    assert answer == "Es fallen keine Kosten an. Quelle der Angabe ist der Shop."
+    assert sources == ["versand.md"]

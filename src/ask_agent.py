@@ -437,6 +437,14 @@ def clean_answer(text: str):
         sources.extend(re.findall(r"[\w-]+\.md", match.group(1)))
     text = source_pattern.sub("", text)
 
+    # Zeilen wie "Quelle: keine nötig" entfernen: Nach einer Rückgabe gibt es kein Dokument,
+    # das Modell schreibt die Zeile aber manchmal trotzdem. Zeilen mit Dateinamen bleiben unberührt.
+    text = re.sub(
+        r"^[ \t]*\*{0,2}(?:Quellen?|Sources?)[ \t]*:[ \t]*\*{0,2}[ \t]*"
+        r"(?:keine?|nicht|entfällt|none|not|no|n/a)\b(?!.*\.md).*$",
+        "", text, flags=re.IGNORECASE | re.MULTILINE,
+    )
+
     return text.strip(), sources
 
 
