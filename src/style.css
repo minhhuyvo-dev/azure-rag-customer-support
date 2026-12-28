@@ -9,6 +9,9 @@
 [data-testid="stMainMenu"] { display: none; }
 [data-testid="stHeader"] { background: transparent; }
 [data-testid="stMainBlockContainer"] { padding-top: 3rem; }
+/* Grauer Fokus-Rahmen um den ganzen Hauptbereich weg: Er erscheint nach Klick und Tastendruck
+   und läuft quer über die Kopfleiste. Buttons und Eingabefeld behalten ihre Fokus-Anzeige. */
+main.stMain:focus-visible::before { box-shadow: none; }
 
 /* ---------- 1. Kopfleiste ---------- */
 .ww-header {
