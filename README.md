@@ -19,14 +19,21 @@ sources. It can also create a return, but only after the customer confirms it.
 
 <table align="center">
   <tr>
-    <td align="center" width="33%"><h3>4.67 / 5</h3><b>Groundedness</b><br>24 test questions, scored by an LLM judge</td>
-    <td align="center" width="33%"><h3>12 / 12</h3><b>Red-teaming cases passed</b><br>attacks and control questions, 3 runs each</td>
-    <td align="center" width="33%"><h3>10 / 10</h3><b>Tool checks passed</b><br>right tool, right return, checked by code</td>
+    <td align="center" width="33%"><h3>4.67 / 5</h3><b>Answers backed by the documents</b><br>average rating by an LLM on 24 test questions</td>
+    <td align="center" width="33%"><h3>12 / 12</h3><b>Attack tests passed</b><br>manipulation attempts and normal control questions, 3 runs each</td>
+    <td align="center" width="33%"><h3>10 / 10</h3><b>Return requests handled correctly</b><br>allowed, expired and incomplete requests, checked by code</td>
   </tr>
 </table>
 
 <p align="center">
   <em>From the latest full run of the automated <a href="#quality-gate">quality gate</a>.</em>
+</p>
+
+<p align="center">
+  <a href="#architecture">Architecture</a> ·
+  <a href="#evaluation">Evaluation</a> ·
+  <a href="#quality-gate">Quality gate</a> ·
+  <a href="#getting-started">Getting started</a>
 </p>
 
 ## Highlights
@@ -40,7 +47,20 @@ sources. It can also create a return, but only after the customer confirms it.
 > It is modeled as a German shop serving Germany, Austria and Switzerland, so the documents and the UI are German.
 > Customers who write in English get answers in English.
 
+## About this project
+
+I study Business Informatics (B.Sc., 5th semester) and built this project while preparing for the Microsoft AI-103
+certification. Three things I learned:
+
+- **One rating from an LLM judge is not enough.** The judge sometimes contradicted itself, so groundedness is now rated 3 times per answer and the median counts.
+- **Important rules belong in the code.** Adding more rules to the prompt did not make the agent reliable, so the app now decides which tools it may call.
+- **More search results do not mean better answers.** With 8 instead of 5 results, the agent had the missing document but the answer was still incomplete.
+
 ## Screenshots
+
+<details>
+<summary>Show 4 screenshots</summary>
+<br>
 
 <p align="center">
   <img src="docs/screenshots/chat.png" width="600" alt="Chat: a customer in Austria asks about exchanging a jacket, the assistant answers with return cost, free reshipping and sources">
@@ -66,6 +86,8 @@ sources. It can also create a return, but only after the customer confirms it.
   <br>
   <em>The confirmation card. The return cost (5.95 € for Austria) comes from the rules in code.</em>
 </p>
+
+</details>
 
 ## Architecture
 
@@ -120,6 +142,9 @@ and `evaluate.py` scores the answers with Foundry Evaluations. `run_tool_checks.
 
 ### Flow of a single question
 
+<details>
+<summary>Show the sequence diagram for a question</summary>
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -145,7 +170,12 @@ sequenceDiagram
     App-->>User: answer with source list
 ```
 
+</details>
+
 ### Flow of a return (human in the loop)
+
+<details>
+<summary>Show the sequence diagram for a return</summary>
 
 ```mermaid
 sequenceDiagram
@@ -175,6 +205,8 @@ sequenceDiagram
     Agent-->>Client: confirmation text
     App-->>User: "Your return RT-… has been created"
 ```
+
+</details>
 
 The model can only *propose* a return. Four layers keep it safe: the agent instructions, a check of the proposal
 in code before any card is shown (a forbidden return, e.g. a gas cartridge, goes back to the agent with the reason),
